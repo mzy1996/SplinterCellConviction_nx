@@ -297,7 +297,7 @@ const JMethodDef jni_method_defs[] = {
     {PKG "SCHP", "sendAppToBackground", "()V", h_void_logged},
     {PKG "SCHP", "Exit", "()V", h_exit},
     {PKG "SCHP", "DebugLog", "(Ljava/lang/String;)V", h_debug_log},
-    {PKG "SCHP", "LaunchGetGames", "(I)V", h_void_logged},
+    {PKG "SCHP", "launchGetGames", "()V", h_void_logged},
     {PKG "SCHP", "GetCurrentTime", "()J", h_current_time},
     {PKG "SCHP", "Pause", "()V", h_void_logged},
     {PKG "SCHP", "isWifiEnabled", "()I", jni_h_zero},

@@ -32,7 +32,6 @@
 #include "schp.h"
 #include "util.h"
 
-#define TOUCH_SOURCE 0x100008 /* what the Java activity passes on a real phone */
 
 /* ---------------------------------------------------------- the HUD's space
  * The [controls] coordinates in config.ini are pixels of the reference screen
@@ -55,7 +54,7 @@ static int hud_d(int d) {
   return g_schp_screen_h > 0 ? d * g_schp_screen_h / HUD_REF_H : d;
 }
 
-typedef void (*fn_touch)(void *, void *, int, int, int, int, int);
+typedef void (*fn_touch)(void *, void *, int, int, int, int);
 typedef void (*fn_key)(void *, void *, int, int);
 
 static fn_touch s_on_touch;
@@ -119,7 +118,11 @@ static void touch_send(int id, int type, int x, int y) {
                 g_schp_cfg.touch_flip ? touch_flip_h() - y : y,
                 g_schp_cfg.touch_flip ? " (flipped)" : "", g_schp_screen_w, g_schp_screen_h);
   }
-  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, engine_action(type), x,
+  /* GameGLSurfaceView.nativeOnTouch(IIII)V in the universal build: the
+   * leading "source" argument the Xperia Play build had is gone, so the four
+   * ints are (action, x, y, pointerId). Passing the old five made the engine
+   * read 0x100008 as the action and drop every touch. */
+  s_on_touch(g_jni_env, g_schp_cls_view, engine_action(type), x,
              g_schp_cfg.touch_flip ? touch_flip_h() - y : y, id);
 }
 

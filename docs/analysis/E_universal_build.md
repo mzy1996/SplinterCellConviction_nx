@@ -99,7 +99,7 @@ provides every one of them by name. The table then regenerates clean:
 `work/apk2/classes.dex`, 172 924 bytes: **96 classes, 1 112 methods, 2 578 strings**
 (3.2.2: 102 / 1 301 / 1 690, 181 460 bytes). Package and version are unchanged except
 for the number: `com.gameloft.android.GAND.GloftSCHP.ML`, versionName **3.0.4**,
-versionCode 23; the dex carries `"3.0.4"` in `SCHP.<clinit>` as the GAME_VERSION value.
+versionCode 23; the dex carries `"3.0.4"` as the `GAME_VERSION` value in `IGPActivity`.
 
 All five classes the port creates are still there, in the same package, with the same
 `GameRenderer.isMotoPhone()` hook: `SCHP` (32 methods), `GameRenderer` (10),
@@ -107,10 +107,11 @@ All five classes the port creates are still there, in the same package, with the
 `GLiveMain`, `MyVideoView`, `IGPActivity`, `SplashActivity` and `installer/`.
 
 Gone: the whole `ML/GLUtils/` package (`Config`, `ConnectionTimer`, `Device`, `HTTP`,
-`SUtils`, `XPlayer`, `ZipFile`) and `ML/DRM/Gloft/`. `ML/installer/utils/` replaces it
-with install-time helpers (`Device`, `SUtils`, `HTTP`, `XPlayer`, …); `installer/utils/SUtils`
-is not `ML/GLUtils/SUtils`, so `schp_jni_classes()` gets a NULL for both `GLUtils/Device`
-and `GLUtils/SUtils` and skips them (they were never in its fatal list).
+`SUtils`, `XPlayer`, `ZipFile`) and `ML/DRM/Gloft/`; `ML/installer/utils/` replaces the
+former with install-time helpers (`Device`, `SUtils`, `HTTP`, `XPlayer`, …), but
+`installer/utils/SUtils` is not `ML/GLUtils/SUtils`. `schp_jni_classes()` still creates
+its `GLUtils/Device` and `GLUtils/SUtils` class objects by name — both lookups are
+optional there, so their absence costs nothing.
 
 ### 5.1 The native declarations
 
