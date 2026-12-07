@@ -163,36 +163,38 @@ static jvalue h_stop_all_big(JObj *self, const jvalue *a, const JMethod *m) {
 }
 
 /* -------------------------------------------------------------- the video
- * The engine plays its own videos (data/intro/logo.mp4, SC5_intro_854.mp4 --
- * it builds those paths itself). On Android the Java MyVideoView activity was
- * the player; here there is no such activity, so the two questions the engine
- * can ask about it get the answer that never makes it wait: isVideoCompleted
- * is 1 from the start, and loadMovie only logs. */
-
-static int s_video_done = 1;
-
+ * Game::State_MovieTrailer asks the Java layer to play a film
+ * (nativeLoadMovie) and polls nativeIsVideoCompleted until it is over. The
+ * engine also has its own logo sequence -- the logo_splash / ubisoft sprites
+ * inside sprites.pack, drawn by the GameIntro state -- which needs nothing
+ * from here (the first build with a port-side player showed it playing right
+ * after our film).
+ *
+ * The port therefore answers the two questions the way a phone with no player
+ * would, and never makes the engine wait: loadMovie logs which film was asked
+ * for, isVideoCompleted is 1 from the start. Nothing of the port is on the
+ * video path.
+ */
 static jvalue h_load_movie(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)m;
-  debugPrintf("[jni] loadMovie(\"%s\") -- answered (the engine keeps its own playback)\n",
+  debugPrintf("[video] the engine asked for \"%s\" (its own logo sequence plays)\n",
               sarg(a, 0));
-  s_video_done = 1;
   return jv_none();
 }
 
 static jvalue h_is_media_playing(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)m;
-  /* isMediaPlaying(id): the engine polls this for the sound/video it started. */
+  /* isMediaPlaying(id): the engine polls this for the sound it started. */
   return jv_i(schp_audio_is_playing(iarg(a, 0)) ? 1 : 0);
 }
 
 static jvalue h_video_completed(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)a, (void)m;
-  return jv_i(s_video_done);
+  return jv_i(1);
 }
 
 static jvalue h_reset_video(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)a, (void)m;
-  s_video_done = 1;
   return jv_none();
 }
 

@@ -21,8 +21,15 @@ First version. The port is written; it has not been through a hardware run yet
 * Simplified Chinese by default: the engine's string loader has eight language
   slots and index 7 is the Chinese one the game ships; the Java layer could
   never reach it.
-* No video player of the port's own: the engine plays its `data/intro/*.mp4`
-  itself, and the Java `MyVideoView` detour is answered as already completed.
+* Video: none of the port's. The engine's GameIntro state plays its own logo
+  splash from `sprites.pack`, and the two MP4s it can ask about
+  (`nativeLoadMovie`) are answered as already finished, so nothing waits for
+  a MediaPlayer this console does not have.
+* Touch: the engine's `appOnTouch()` builds its mouse event *the other way
+  round* (action 0 lands in `EMIE_LMOUSE_LEFT_UP`, 1 in
+  `EMIE_LMOUSE_PRESSED_DOWN`), so a port that passed the natural order sent
+  every touch as a button-*up* and the menus ignored them. The input layer
+  now sends 1 for a press and 0 for a release, which is a real click.
 * The launcher's HOME-menu icon is the game's own APK drawable (tools/make_icon.py).
 * The 64-bit launcher NRO installs the 32-bit program as an ExeFS override.
 * Fixes from the first hardware run: the `glTexEnvi` wrapper no longer

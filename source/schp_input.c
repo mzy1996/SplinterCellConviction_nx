@@ -84,6 +84,21 @@ static int touch_flip_h(void) {
   return g_schp_cfg.touch_height > 0 ? g_schp_cfg.touch_height : g_schp_screen_h;
 }
 
+/* The engine's appOnTouch() builds an Irrlicht mouse event from its action
+ * argument *the other way round*: 0 lands in EMIE_LMOUSE_LEFT_UP and 1 in
+ * EMIE_LMOUSE_PRESSED_DOWN (see appOnTouch in the disassembly). A UI that
+ * clicks on a matched down/up pair never sees one if the port passes the
+ * natural order, which is exactly why the menus ignored every touch on the
+ * first hardware run: our press was delivered as the button *up*. The port
+ * keeps its own convention (0 press, 1 release, 2 drag) and swaps here. */
+static int engine_action(int type) {
+  if (type == 0)
+    return 1; /* press   -> EMIE_LMOUSE_PRESSED_DOWN */
+  if (type == 1)
+    return 0; /* release -> EMIE_LMOUSE_LEFT_UP */
+  return 2;   /* drag    -> EMIE_MOUSE_MOVED */
+}
+
 static void touch_send(int id, int type, int x, int y) {
   static unsigned logged;
   if (!s_on_touch || !g_schp_engine_ready)
@@ -103,7 +118,8 @@ static void touch_send(int id, int type, int x, int y) {
                 type == 0 ? "press" : (type == 1 ? "release" : "drag"), id, x, y, x,
                 touch_flip_h() - y, g_schp_screen_w, g_schp_screen_h);
   }
-  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, type, x, touch_flip_h() - y, id);
+  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, engine_action(type), x,
+             touch_flip_h() - y, id);
 }
 
 static void finger_down(int slot, int x, int y) {

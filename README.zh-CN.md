@@ -180,10 +180,12 @@ APK 已解到 `work/apk` 时还会跑 `tools/check_port.py`：NSO 有问题或�
   `GL_IMG_texture_compression_pvrtc`，所以由 `source/schp_pvrtc.c` 解码成 RGBA8
   再上传（`source/schp_gl.c`）。
 
-**视频。** 引擎自己播放它的视频：`data/intro/logo.mp4` 与
-`data/intro/SC5_intro_854.mp4`（这两个路径是引擎自己拼的），移植层不再带任何
-视频播放器。手机上那套 `MyVideoView` 活动被应答为"已完成"，引擎不会去等一个
-并不存在的 activity。
+**视频。** 引擎自己的 LOGO 序列会自己播：GameIntro 状态用 `sprites.pack`
+里的 `logo_splash` / `ubisoft` 精灵绘制，移植层完全不参与。引擎另外会询问的两段影片
+（`data/intro/logo.mp4` 与 `SC5_intro_854.mp4`，通过 `loadMovie` /
+`isVideoCompleted`）是需要手机上 MediaPlayer 解码的 MP4，移植层一律回答"已结束"，
+于是 `Game::State_MovieTrailer` 直接推进、接着播它自己的 LOGO。移植层不再带任何
+视频播放器，也不要求任何转换文件。
 
 **音频。** Java 层用 SoundPool + 每个 id 一个 MediaPlayer 播放
 `data/sound/raw_%03d.ogg`；移植层按需解码这些 Ogg（`stb_vorbis`），放进 LRU 缓存，
