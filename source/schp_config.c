@@ -60,13 +60,13 @@ static int s_profile = SCHP_DEVICE_PROFILE;
 static const CfgOpt k_opts[] = {
     CFG_ROW_RESOLUTION("auto", CFG_HELP_RESOLUTION),
     {"display", "fps", "60", "Frame rate: 60 or 30.", CFG_INT, "60,30", &s_fps, 0, 0, 0, 0},
-    {"display", "engine_width", "1280",
-     "Width the engine believes it renders at. The universal 3.0.4 build lays\n"
-     "# its menus out for the surface it is told about: at 854x480 the menu UI\n"
-     "# was drawn off screen, so the engine is told the window size instead.\n"
-     "# The GL layer then has nothing to scale (engine == window).",
+    {"display", "engine_width", "854",
+     "Width the engine renders at. 854x480 is the Xperia Play\'s screen and the\n"
+     "# size this engine\'s UI is laid out for; the GL layer scales the finished\n"
+     "# frame to the window (854x480 and 1280x720 are both 16:9, so the picture\n"
+     "# keeps its shape and the GPU does the upscale).",
      CFG_INT, "854,960,1280", &g_schp_cfg.engine_w, 0, 0, 0, 0},
-    {"display", "engine_height", "720", "Height the engine believes it renders at.",
+    {"display", "engine_height", "480", "Height the engine renders at.",
      CFG_INT, "480,540,720", &g_schp_cfg.engine_h, 0, 0, 0, 0},
     {"display", "swap_interval", "1", "0 presents immediately, 1 waits for vblank.",
      CFG_INT, "0,1", &g_schp_cfg.swap_interval, 0, 0, 0, 0},
@@ -225,8 +225,11 @@ static void apply(void) {
  * menu off screen: those files are moved to the window size here instead of
  * keeping a value the player never chose. */
 static const CfgMigrate k_migrate[] = {
-    {"display", "engine_width", "854", "1280", 2},
-    {"display", "engine_height", "480", "720", 2},
+    /* A build between 3.0.4's first import and this one told the engine
+     * 1280x720, which is not the size this UI is laid out for (the menu went
+     * off screen). Those files are moved back. */
+    {"display", "engine_width", "1280", "854", 3},
+    {"display", "engine_height", "720", "480", 3},
 };
 
 static const CfgTable k_table = {
@@ -234,7 +237,7 @@ static const CfgTable k_table = {
     .nopts = CFG_COUNT(k_opts),
     .migrate = k_migrate,
     .nmigrate = CFG_COUNT(k_migrate),
-    .version = 2,
+    .version = 3,
 };
 
 /* main.c calls this before anything else. */

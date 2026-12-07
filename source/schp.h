@@ -20,15 +20,15 @@ extern const char *g_schp_data_dir;
  * video). It is the space every engine coordinate lives in; the GL layer
  * lifts the finished picture to the window, and schp_input.c works in these
  * pixels, exactly like the Java layer's onTouchEvent did. */
-#define SCHP_ENGINE_W 1280
-#define SCHP_ENGINE_H 720
+#define SCHP_ENGINE_W 854
+#define SCHP_ENGINE_H 480
 
 /* The reference screen the [controls] layout is written in: the Xperia Play's,
  * which is also the default render size. The input layer scales the HUD
  * coordinates from this to whatever the engine was actually told, so
  * [display] engine_width/height may change without moving a control. */
-#define SCHP_REF_W 1280
-#define SCHP_REF_H 720
+#define SCHP_REF_W 854
+#define SCHP_REF_H 480
 
 /* The device profile GameRenderer.isMotoPhone() would answer for the phone
  * the data set came from: 14 is the Sony Ericsson R800 (Xperia Play), which

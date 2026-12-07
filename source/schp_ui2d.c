@@ -336,6 +336,7 @@ static int s_gl2d_ready;
 #define GL_PROJECTION 0x1701u
 #define GL_MODELVIEW 0x1700u
 
+static int ui2d_gl_ready(void) __attribute__((unused));
 static int ui2d_gl_ready(void) {
   if (s_gl2d_ready)
     return 1;
@@ -354,6 +355,7 @@ static int ui2d_gl_ready(void) {
 
 static int s_ui2d_proj_installs;
 
+static void ui2d_projection_begin(int *saved_mode) __attribute__((unused));
 static void ui2d_projection_begin(int *saved_mode) {
   *saved_mode = GL_MODELVIEW;
   s_gl2d.getiv(GL_MATRIX_MODE, saved_mode);
@@ -371,6 +373,7 @@ static void ui2d_projection_begin(int *saved_mode) {
   }
 }
 
+static void ui2d_projection_end(int saved_mode) __attribute__((unused));
 static void ui2d_projection_end(int saved_mode) {
   s_gl2d.pop(GL_MODELVIEW);
   s_gl2d.matrixmode(GL_PROJECTION);
@@ -385,15 +388,14 @@ static void hk_draw2dimage(void *self, void *tex, void *pos, void *src, void *cl
     debugPrintf("[2d] driver draw2DImage #%u tex %p colour %#x alpha %u (driver %p)\n",
                 s_n_draw2dimage + 1, tex, color, alpha, self);
   s_n_draw2dimage++;
-  int saved_mode = GL_MODELVIEW;
-  const int has_gl = ui2d_gl_ready();
-  if (has_gl) {
-    ui2d_projection_begin(&saved_mode);
-    s_n_img_ortho++;
-  }
-  s_draw2dimage(self, tex, pos, src, clip, color, alpha);
-  if (has_gl)
-    ui2d_projection_end(saved_mode);
+  /* MEASUREMENT ONLY. An earlier build wrapped this call in the 2D projection
+   * (push/ortho/pop around every image) and that broke the engine's own
+   * matrix bookkeeping: irrlicht's driver caches its matrices and re-uploads
+   * them only when it believes they changed, so changing them behind its back
+   * left the 3D pass drawing with the 2D projection -- models gone, scaling
+   * wrong, menu still missing. The matrices are therefore left alone; the
+   * count is here so the log says how often the entry is reached. */
+  s_n_img_ortho++;
 }
 
 /* Menu3DItemManager::DrawItems2D, called from State_MainMenu's mode-3 pass.
