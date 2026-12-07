@@ -315,12 +315,26 @@ void schp_input_poll(void) {
   const int by[6] = {hud_y(g_schp_cfg.fire_y),   hud_y(g_schp_cfg.aim_y),
                      hud_y(g_schp_cfg.crouch_y), hud_y(g_schp_cfg.action_y),
                      hud_y(g_schp_cfg.jump_y),   hud_y(g_schp_cfg.reload_y)};
+  /* A and X also send a "confirm" key code. The on-screen HUD is touch, but
+   * the menus of this engine generation can be key-driven (the Xperia Play had
+   * a D-pad and buttons, and Game::keyPressed only takes the D-pad specially --
+   * every other code lands in Game+0x2a8 for the state machine to read). Which
+   * code the menu wants is not visible from outside, so the two usual ones go
+   * out with the touch: A = DPAD_CENTER (23), X = ENTER (66). Harmless if the
+   * menu is touch-driven. */
+  static const int k_btn_keys[6] = {0, 0, 0, 23, 66, 0};
   for (unsigned i = 0; i < 6; i++) {
     const int slot = 3 + (int)i;
-    if (pressed & k_buttons[i].mask)
+    if (pressed & k_buttons[i].mask) {
       finger_down(slot, bx[i], by[i]);
-    if (released & k_buttons[i].mask)
+      if (k_btn_keys[i])
+        key_send(k_btn_keys[i], 1);
+    }
+    if (released & k_buttons[i].mask) {
       finger_up(slot);
+      if (k_btn_keys[i])
+        key_send(k_btn_keys[i], 0);
+    }
   }
 
   /* The D-pad, BACK and MENU are key codes: the engine's key path, the same
