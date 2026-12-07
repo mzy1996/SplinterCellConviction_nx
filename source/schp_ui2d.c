@@ -61,6 +61,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "gl_layer.h"
 #include "schp.h"
 #include "so_util.h"
 #include "util.h"
@@ -134,7 +135,7 @@ static void (*s_draw2dimage)(void *, void *, void *, void *, void *, unsigned, u
 /* Counters. Everything here runs on the engine's render thread. */
 static unsigned s_n_dispatch, s_n_drawitems2d, s_n_begin, s_n_end, s_n_flush, s_n_font;
 static unsigned s_n_begin2d, s_n_end2d;
-static unsigned s_n_sprite, s_n_fontframe, s_n_draw2dimage;
+static unsigned s_n_sprite, s_n_fontframe, s_n_draw2dimage, s_n_img_ortho;
 static unsigned s_frame, s_frames_done;
 static int s_patched_dispatch, s_patched_drawitems2d, s_patched_begin, s_patched_flush;
 static int s_patched_font, s_patched_begin2d;
@@ -303,6 +304,80 @@ static void hk_font_frame(void *self, int frame, unsigned x_bits, unsigned y_bit
   s_font_paint_frame(self, frame, x_bits, y_bits, flags, a5, a6, color);
 }
 
+/* ------------------------------------------------ the 2D projection itself
+ *
+ * The menus' 2D projection is installed by exactly one function,
+ * CCommonGLDriver::beginScene2D 0x3f9f44 (setTransform with a 2/w, -2/h matrix,
+ * i.e. ortho(0,w,h,0,-1,1) and an identity modelview; endScene2D restores).
+ * That function is vtable-only -- nothing in .text branches to it -- and when
+ * it does not run, every sprite and glyph is transformed by the 3D camera and
+ * lands off screen: no GL error, no missing draw, just an invisible UI. That is
+ * the one single-point explanation this engine offers for what the console was
+ * showing.
+ *
+ * So the port installs the same projection around each 2D image and restores
+ * whatever the engine had. When the engine's own beginScene2D did run, the
+ * matrices are already this and the push/pop pair is a no-op.
+ */
+typedef void (*fn_int)(int);
+typedef void (*fn_void)(void);
+typedef void (*fn_orthof)(float, float, float, float, float, float);
+typedef void (*fn_getiv)(unsigned, int *);
+
+static struct {
+  fn_getiv getiv;
+  fn_int matrixmode, push, pop;
+  fn_void loadidentity;
+  fn_orthof orthof;
+} s_gl2d;
+static int s_gl2d_ready;
+
+#define GL_MATRIX_MODE 0x0BA0u
+#define GL_PROJECTION 0x1701u
+#define GL_MODELVIEW 0x1700u
+
+static int ui2d_gl_ready(void) {
+  if (s_gl2d_ready)
+    return 1;
+  s_gl2d.getiv = (fn_getiv)dcr_gl_lookup("glGetIntegerv");
+  s_gl2d.matrixmode = (fn_int)dcr_gl_lookup("glMatrixMode");
+  s_gl2d.push = (fn_int)dcr_gl_lookup("glPushMatrix");
+  s_gl2d.pop = (fn_int)dcr_gl_lookup("glPopMatrix");
+  s_gl2d.loadidentity = (fn_void)dcr_gl_lookup("glLoadIdentity");
+  s_gl2d.orthof = (fn_orthof)dcr_gl_lookup("glOrthof");
+  s_gl2d_ready = s_gl2d.getiv && s_gl2d.matrixmode && s_gl2d.push && s_gl2d.pop &&
+                 s_gl2d.loadidentity && s_gl2d.orthof;
+  if (!s_gl2d_ready)
+    debugPrintf("[2d] the 2D projection cannot be supplied: a GL entry point is missing\n");
+  return s_gl2d_ready;
+}
+
+static int s_ui2d_proj_installs;
+
+static void ui2d_projection_begin(int *saved_mode) {
+  *saved_mode = GL_MODELVIEW;
+  s_gl2d.getiv(GL_MATRIX_MODE, saved_mode);
+  s_gl2d.matrixmode(GL_PROJECTION);
+  s_gl2d.push(GL_PROJECTION);
+  s_gl2d.loadidentity();
+  s_gl2d.orthof(0.0f, (float)g_schp_screen_w, (float)g_schp_screen_h, 0.0f, -1.0f, 1.0f);
+  s_gl2d.matrixmode(GL_MODELVIEW);
+  s_gl2d.push(GL_MODELVIEW);
+  s_gl2d.loadidentity();
+  if (s_ui2d_proj_installs < 4) {
+    s_ui2d_proj_installs++;
+    debugPrintf("[2d] supplied the 2D projection: ortho(0,%d,%d,0,-1,1) + identity modelview\n",
+                g_schp_screen_w, g_schp_screen_h);
+  }
+}
+
+static void ui2d_projection_end(int saved_mode) {
+  s_gl2d.pop(GL_MODELVIEW);
+  s_gl2d.matrixmode(GL_PROJECTION);
+  s_gl2d.pop(GL_PROJECTION);
+  s_gl2d.matrixmode(saved_mode);
+}
+
 /* CCommonGLDriver::draw2DImage: every 2D image the engine submits ends here. */
 static void hk_draw2dimage(void *self, void *tex, void *pos, void *src, void *clip, unsigned color,
                            unsigned alpha) {
@@ -310,7 +385,15 @@ static void hk_draw2dimage(void *self, void *tex, void *pos, void *src, void *cl
     debugPrintf("[2d] driver draw2DImage #%u tex %p colour %#x alpha %u (driver %p)\n",
                 s_n_draw2dimage + 1, tex, color, alpha, self);
   s_n_draw2dimage++;
+  int saved_mode = GL_MODELVIEW;
+  const int has_gl = ui2d_gl_ready();
+  if (has_gl) {
+    ui2d_projection_begin(&saved_mode);
+    s_n_img_ortho++;
+  }
   s_draw2dimage(self, tex, pos, src, clip, color, alpha);
+  if (has_gl)
+    ui2d_projection_end(saved_mode);
 }
 
 /* Menu3DItemManager::DrawItems2D, called from State_MainMenu's mode-3 pass.
