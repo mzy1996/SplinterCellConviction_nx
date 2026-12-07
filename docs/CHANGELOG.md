@@ -22,6 +22,7 @@ First version. The port is written; it has not been through a hardware run yet
   slots and index 7 is the Chinese one the game ships; the Java layer could
   never reach it.
 * The MJPEG intro player from `nova_nx` / `MC2BP_NX`, reading `Intro.mjpeg`.
+* The launcher's HOME-menu icon is the game's own APK drawable (tools/make_icon.py).
 * The 64-bit launcher NRO installs the 32-bit program as an ExeFS override.
 * Checks that run as part of the build: the NSO's segments and hashes, the
   NPDM's program id and bitness, and that every engine symbol and Java method

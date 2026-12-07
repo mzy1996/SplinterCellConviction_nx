@@ -126,6 +126,21 @@ python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
 
 播放器也接受 `intro.mjpeg` 与 `logo.mjpeg`，任意宽高比都会加黑边，音轨走 audout。
 
+## 图标
+
+启动器 NRO 的图标取自游戏自己的 APK —— Sam Fisher 的头像加
+"Tom Clancy's / HD / Splinter Cell Conviction" 字样，即
+`res/drawable/icon.png`（170×170 RGBA，四角是透明的）。透明角按黑色合成
+（和隔壁各移植在 HOME 菜单上的样子一致），放大到 512×512 时做了一次轻微锐化，
+因为 170 px 直接放大偏软。
+
+```sh
+python3 tools/make_icon.py          # 需要 Pillow；读 work/apk 里的 APK
+./launcher/build.sh                 # 把图标打进 launcher/SplinterCellConviction_nx.nro
+```
+
+`launcher/icon.jpg` 已提交进仓库，所以没有 Pillow 也能构建；只有重新生成才需要
+（`--apk`、`--size`、`--background`、`--quality`）。
 ## config.ini
 
 首次启动时写在 NRO 旁边。

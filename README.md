@@ -140,6 +140,22 @@ python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
 The player accepts `intro.mjpeg` and `logo.mjpeg` as well, letterboxes any
 aspect ratio, and runs the sound track through audout.
 
+## Icon
+
+The launcher NRO's icon is the game's own APK drawable — Sam Fisher's face with
+the "Tom Clancy's / HD / Splinter Cell Conviction" lettering,
+`res/drawable/icon.png` (170×170 RGBA, corners punched out). The transparent
+corners are composited onto black, which is what a HOME-menu icon looks like on
+the other ports, and the upscale to 512×512 is sharpened a little, because
+170 px is small for the job.
+
+```sh
+python3 tools/make_icon.py          # needs Pillow; reads the APK in work/apk
+./launcher/build.sh                 # puts it into launcher/SplinterCellConviction_nx.nro
+```
+
+`launcher/icon.jpg` is checked in, so a build works without Pillow; only
+regenerating it needs the module (`--apk`, `--size`, `--background`, `--quality`).
 ## config.ini
 
 Written on the first start, next to the NRO.
