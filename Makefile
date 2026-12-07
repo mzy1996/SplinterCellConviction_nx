@@ -8,7 +8,7 @@
 #---------------------------------------------------------------------------------
 TARGET               := SplinterCellConviction_nx
 PORT_NPDM_PROGRAM_ID := 0x01000000000010D6
-PORT_NPDM_VERSION    := 1.0.0
+PORT_NPDM_VERSION    := 0.0.1
 # The engine is a 2011 Irrlicht fork with recursive scene loaders and a
 # streaming audio thread; the sibling ports of the same family need 12 MB.
 PORT_NPDM_MAIN_STACK := 0xC00000

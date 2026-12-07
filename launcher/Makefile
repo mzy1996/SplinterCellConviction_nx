@@ -1,6 +1,6 @@
 APP_TITLE    := Splinter Cell Conviction
 APP_AUTHOR   := Gameloft, SplinterCellConviction_nx contributors
-APP_VERSION  := 1.0.0
+APP_VERSION  := 0.0.1
 TARGET       := SplinterCellConviction_nx
 PORT_PAYLOAD := SplinterCellConviction_nx
 

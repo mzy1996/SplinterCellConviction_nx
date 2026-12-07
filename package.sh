@@ -12,7 +12,7 @@ cd "$HERE"
 ./build.sh
 ./launcher/build.sh
 
-VERSION=${VERSION:-1.0.0}
+VERSION=${VERSION:-0.0.1}
 NAME=SplinterCellConviction_nx
 mkdir -p dist
 ZIP="dist/${NAME}_sd_v$VERSION.zip"

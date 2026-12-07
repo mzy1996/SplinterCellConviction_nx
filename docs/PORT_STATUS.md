@@ -1,6 +1,6 @@
 # Port status — Splinter Cell Conviction for Nintendo Switch
 
-Version 1.0.0. This port was written without a console, from the game's own
+Version 0.0.1. This port was written without a console, from the game's own
 APK. What that means, honestly:
 
 ## Proven here

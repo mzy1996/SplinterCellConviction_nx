@@ -22,7 +22,7 @@ resource loader, audio and device queries work.
 
 ## Status
 
-Version **1.0.0**. What is proven here, and what is not:
+Version **0.0.1**. What is proven here, and what is not:
 
 | | |
 |---|---|
