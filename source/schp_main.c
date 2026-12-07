@@ -178,81 +178,6 @@ static void run_jni_onload(void) {
               v == JNI_VERSION_1_6 ? "JNI 1.6" : "other version");
 }
 
-/* ------------------------------------------------- _settings.dat language
- *
- * The engine's own save wins over the language nativeInit is handed:
- *   appInit 0x2cbea8: if (!fileSystem->existFile("_settings.dat"))
- *                         game->language = <the language argument>;   (0x2cbf4c)
- *   Game::Init 0x2cdfb8: m_gameProfile.LoadProfile() at this+0x954 (0x2cdfd8)
- *   CGamePofile::LoadProfile 0x2cfaf0: reads 0x3FC at file offset 0, five
- *       one-byte flags at 4..8, then ReadS32 into this+8 -- file offset 9.
- *   this+8 == game+0x95c, and GApplication::Init 0x3b5b48 loads game+0x95c
- *       (literal 0x95c at 0x3b5e40) into CStrings::InitStringPack and the
- *       language switch (0x3b5c6a..0x3b5c98).
- * The on-disk layout is fixed by CGamePofile::SaveProfile 0x2cf624:
- *   4 (version 1020) + 5*1 (flags) + 7*4 + 24 + 24 + 5*4 = 105 bytes.
- * So rewriting the u32 at offset 9 is the one field the engine reads as the
- * language; a file that does not match the layout is removed instead (the
- * engine regenerates it, and without it appInit keeps the argument).
- * Called from port_load after the data dir is known and long before
- * Game::Init reads the file.
- */
-#define SCHP_SETTINGS_VERSION 1020u
-#define SCHP_SETTINGS_SIZE 105u
-#define SCHP_SETTINGS_LANG_AT 9u
-
-static void fix_settings_language(void) {
-  char path[DCR_PATH_MAX];
-  snprintf(path, sizeof path, "%s/%s/data/_settings.dat", dcr_game_root(), g_schp_data_dir);
-  FILE *f = fopen(path, "rb");
-  if (!f) {
-    debugPrintf("[schp] _settings.dat: none, the engine keeps the language it is told (%d)\n",
-                g_schp_cfg.language);
-    return;
-  }
-  unsigned char b[SCHP_SETTINGS_SIZE];
-  const size_t n = fread(b, 1, sizeof b, f);
-  fclose(f);
-  const unsigned version = (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 |
-                           (unsigned)b[3] << 24;
-  if (n != sizeof b || version != SCHP_SETTINGS_VERSION) {
-    /* Not the file this build's LoadProfile accepts: it would leave the
-     * profile at its defaults (language 0 = EN), so remove it and let the
-     * engine regenerate it. Nothing else in the port reads it. */
-    if (remove(path) == 0)
-      debugPrintf("[schp] _settings.dat is not version %u (got %u, %u bytes): removed, the engine "
-                  "will write a fresh one\n",
-                  SCHP_SETTINGS_VERSION, version, (unsigned)n);
-    else
-      debugPrintf("[schp] WARNING: _settings.dat is not version %u and could not be removed\n",
-                  SCHP_SETTINGS_VERSION);
-    return;
-  }
-  const int old = (int)((unsigned)b[SCHP_SETTINGS_LANG_AT] |
-                        (unsigned)b[SCHP_SETTINGS_LANG_AT + 1] << 8 |
-                        (unsigned)b[SCHP_SETTINGS_LANG_AT + 2] << 16 |
-                        (unsigned)b[SCHP_SETTINGS_LANG_AT + 3] << 24);
-  if (old == g_schp_cfg.language) {
-    debugPrintf("[schp] _settings.dat language already %d\n", old);
-    return;
-  }
-  b[SCHP_SETTINGS_LANG_AT] = (unsigned char)(g_schp_cfg.language & 0xFF);
-  b[SCHP_SETTINGS_LANG_AT + 1] = (unsigned char)((unsigned)g_schp_cfg.language >> 8);
-  b[SCHP_SETTINGS_LANG_AT + 2] = 0;
-  b[SCHP_SETTINGS_LANG_AT + 3] = 0;
-  f = fopen(path, "wb");
-  if (!f || fwrite(b, 1, sizeof b, f) != sizeof b) {
-    if (f)
-      fclose(f);
-    debugPrintf("[schp] WARNING: could not rewrite _settings.dat; the game's own language (%d) "
-                "will win\n",
-                old);
-    return;
-  }
-  fclose(f);
-  debugPrintf("[schp] _settings.dat language %d -> %d\n", old, g_schp_cfg.language);
-}
-
 int port_load(const char *apk) {
   dcr_setup_from_apk(apk);
 
@@ -280,9 +205,6 @@ int port_load(const char *apk) {
                 (unsigned long)SCHP_LIB_SIZE);
 
   pick_data_dir();
-  /* The engine's save overrides the language argument (see above). Make the
-   * port's configured language win before Game::Init reads the file. */
-  fix_settings_language();
 
   /* The engine never chdir()s (it does not import it); it builds its paths
    * from the phone's data folder. Pointing the guest working directory there
