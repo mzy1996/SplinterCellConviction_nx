@@ -18,6 +18,7 @@ SchpConfig g_schp_cfg = {
     .swap_interval = 1,
     .log_jni = 0,
     .touch = 1,
+    .touch_flip = 0,
     .touch_height = 0,
     .log_touch = 1,
     .show_buttons = 0,
@@ -83,6 +84,12 @@ static const CfgOpt k_opts[] = {
      "# for. It selects the engine's quality and skin set, so it is a switch to\n"
      "# try if a picture comes out wrong.",
      CFG_INT, NULL, &s_profile, -1, 14, 0, 0},
+    {"controls", "touch_flip", "false",
+     "Flip the touch Y before it is sent (height - y). The Java layer on the\n"
+     "# phone did that against a hard-coded 540; the engine's own menu is\n"
+     "# hit-tested from the top left, so this is off by default. Turn it on if\n"
+     "# every tap lands mirrored.",
+     CFG_BOOL, NULL, &g_schp_cfg.touch_flip, 0, 0, 0, 0},
     {"controls", "touch_height", "0",
      "The height the touch Y is flipped against: 0 uses the engine's own (480).\n"
      "# The Java layer flipped against a hard-coded 540, so 540 is the other\n"

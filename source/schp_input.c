@@ -114,12 +114,13 @@ static void touch_send(int id, int type, int x, int y) {
   /* The engine's y arrives pre-flipped by the Java layer (540 - y). */
   if (g_schp_cfg.log_touch && logged < 400) {
     logged++;
-    debugPrintf("[touch] %s id %d at (%d,%d) -> (%d,%d) engine %dx%d\n",
+    debugPrintf("[touch] %s id %d at (%d,%d) -> (%d,%d)%s engine %dx%d\n",
                 type == 0 ? "press" : (type == 1 ? "release" : "drag"), id, x, y, x,
-                touch_flip_h() - y, g_schp_screen_w, g_schp_screen_h);
+                g_schp_cfg.touch_flip ? touch_flip_h() - y : y,
+                g_schp_cfg.touch_flip ? " (flipped)" : "", g_schp_screen_w, g_schp_screen_h);
   }
   s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, engine_action(type), x,
-             touch_flip_h() - y, id);
+             g_schp_cfg.touch_flip ? touch_flip_h() - y : y, id);
 }
 
 static void finger_down(int slot, int x, int y) {

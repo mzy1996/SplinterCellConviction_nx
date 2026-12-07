@@ -29,7 +29,10 @@ First version. The port is written; it has not been through a hardware run yet
   round* (action 0 lands in `EMIE_LMOUSE_LEFT_UP`, 1 in
   `EMIE_LMOUSE_PRESSED_DOWN`), so a port that passed the natural order sent
   every touch as a button-*up* and the menus ignored them. The input layer
-  now sends 1 for a press and 0 for a release, which is a real click.
+  now sends 1 for a press and 0 for a release, which is a real click. The Y flip the Java layer applied (height - y) is now
+  [controls] touch_flip, off by default: the engine hit-tests its menu from
+  the top left, and flipping put every tap on the opposite side of the
+  screen (the log showed a press at engine y=446 arriving as 34).
 * The launcher's HOME-menu icon is the game's own APK drawable (tools/make_icon.py).
 * The 64-bit launcher NRO installs the 32-bit program as an ExeFS override.
 * Fixes from the first hardware run: the `glTexEnvi` wrapper no longer

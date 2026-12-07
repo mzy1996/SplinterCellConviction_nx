@@ -65,7 +65,8 @@ typedef struct SchpConfig {
   int swap_interval;
   int log_jni;
   int touch;        /* pass the panel's own touches to the game */
-  int touch_height; /* 0: the engine's height; 540: the Java layer's flip space */
+  int touch_flip;   /* 1: send (height - y), the Java layer's old convention */
+  int touch_height; /* the height that flip uses (0: the engine's) */
   int log_touch;    /* log every touch sent to the engine */
   int show_buttons; /* draw where every synthetic touch lands */
 
