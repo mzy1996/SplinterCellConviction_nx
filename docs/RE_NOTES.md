@@ -105,8 +105,9 @@ case), so index 7 is the port's door to the game's own Simplified Chinese text:
 
 `GameRenderer.nativeInit` stores its width/height at `0x316ad8`/`0x316ae0` and
 `nativeResize` is the only `glViewport` call in the library. The Java touch path
-flips Y against the hard-coded **540**, i.e. the game works in a 960×540
-landscape space, and the engine scales it to the surface it was told about.
+flips Y against the hard-coded **540**. The port renders at the Xperia Play's
+**854×480** -- the size this data set was authored for -- and the GL layer
+scales the viewport to the window (both are 16:9).
 
 ## What the port answers
 

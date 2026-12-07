@@ -12,7 +12,7 @@ First version. The port is written; it has not been through a hardware run yet
   layer and the video controls), `SCHP` (background, exit, log, market),
   `GameRenderer.isMotoPhone`, and `android/view/ViewRoot`.
 * OpenGL ES 1.1 context, with `glViewport`/`glScissor` scaled from the engine's
-  960×540 to the window, and the OES framebuffer entry points aliased onto their
+  854×480 to the window, and the OES framebuffer entry points aliased onto their
   core equivalents.
 * PVRTC 4 bpp decoded to RGBA8 (`source/schp_pvrtc.c`): the 589 textures in the
   `location_*.pack` files are PVRTC, which the console's GPU cannot sample.
@@ -24,6 +24,15 @@ First version. The port is written; it has not been through a hardware run yet
 * The MJPEG intro player from `nova_nx` / `MC2BP_NX`, reading `Intro.mjpeg`.
 * The launcher's HOME-menu icon is the game's own APK drawable (tools/make_icon.py).
 * The 64-bit launcher NRO installs the 32-bit program as an ExeFS override.
+* Fixes from the first hardware run: the `glTexEnvi` wrapper no longer
+  re-resolves itself (that recursion was the black screen after the first
+  intro frame), the APK's real package name (`...GloftSCHP.ML`), and the render
+  size is the Xperia Play's 854x480 with the GPU scaling the picture to
+  1280x720.
+* The synthetic touches follow the render size: the `[controls]` layout is
+  written in the reference 854x480 and converted to whatever the engine was
+  told, and the panel's touches are scaled from the window. `[video]
+  skip_intro` and per-frame intro logging are there for the next run.
 * Checks that run as part of the build: the NSO's segments and hashes, the
   NPDM's program id and bitness, and that every engine symbol and Java method
   the port reaches for exists in the player's own APK.

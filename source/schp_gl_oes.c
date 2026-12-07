@@ -57,14 +57,19 @@ static void gl_missing(void) {
     debugPrintf("[gl] an ES 1.1 entry point this backend has no equivalent for was called\n");
 }
 
-/* --- GL_COMBINE ------------------------------------------------------------ */
+/* --- GL_COMBINE ------------------------------------------------------------
+ *
+ * The real function pointer is the one the caller was handed by
+ * dcr_gl_lookup (port_gl_wrap's `real`), captured on the way in. It must NOT
+ * be looked up again from inside the wrapper: dcr_gl_lookup("glTexEnvi")
+ * asks port_gl_wrap again, which answers this very wrapper -- and assigning
+ * that to s_real_texenvi produced infinite recursion (a stack overflow on the
+ * first glTexEnvi call, which is the intro's texture setup: the first hardware
+ * run died there, with the log ending right after the viewport). */
 static void (*s_real_texenvi)(unsigned, unsigned, int);
 static void (*s_real_texenvf)(unsigned, unsigned, float);
 
 static void wrap_glTexEnvi(unsigned target, unsigned pname, int param) {
-  if (!s_real_texenvi)
-    s_real_texenvi =
-        (void (*)(unsigned, unsigned, int))dcr_gl_lookup("glTexEnvi");
   if (!s_real_texenvi)
     return;
   if (target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_MODE && param == GL_COMBINE) {
@@ -78,9 +83,6 @@ static void wrap_glTexEnvi(unsigned target, unsigned pname, int param) {
 
 static void wrap_glTexEnvf(unsigned target, unsigned pname, float param) {
   if (!s_real_texenvf)
-    s_real_texenvf =
-        (void (*)(unsigned, unsigned, float))dcr_gl_lookup("glTexEnvf");
-  if (!s_real_texenvf)
     return;
   if (target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_MODE && (int)param == GL_COMBINE)
     param = (float)GL_MODULATE;
@@ -88,9 +90,7 @@ static void wrap_glTexEnvf(unsigned target, unsigned pname, float param) {
 }
 
 /* Called from schp_gl.c's port_gl_wrap for every name it does not handle. */
-uintptr_t schp_gl_wrap_es1(const char *name, uintptr_t real) {
-  (void)real;
-  if (!name)
+uintptr_t schp_gl_wrap_es1(const char *name, uintptr_t real) {  if (!name)
     return 0;
   for (unsigned i = 0; i < sizeof k_alias / sizeof k_alias[0]; i++) {
     if (!strcmp(name, k_alias[i].oes)) {
@@ -103,10 +103,16 @@ uintptr_t schp_gl_wrap_es1(const char *name, uintptr_t real) {
       return p ? p : (uintptr_t)&gl_missing;
     }
   }
+  /* GL_COMBINE: keep the driver's own entry point as `real` and hand back the
+   * wrapper. It is captured here and never looked up again (see above). */
   if (!strcmp(name, "glTexEnvi")) {
+    if (!s_real_texenvi && real)
+      s_real_texenvi = (void (*)(unsigned, unsigned, int))real;
     return (uintptr_t)&wrap_glTexEnvi;
   }
   if (!strcmp(name, "glTexEnvf")) {
+    if (!s_real_texenvf && real)
+      s_real_texenvf = (void (*)(unsigned, unsigned, float))real;
     return (uintptr_t)&wrap_glTexEnvf;
   }
   return 0;

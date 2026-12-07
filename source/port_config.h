@@ -5,7 +5,7 @@
  *
  * The build this port runs is the Gameloft Android release 3.2.2:
  *
- *   com.gameloft.android.GAND.GloftSCHP     3.2.2
+ *   com.gameloft.android.GAND.GloftSCHP.ML  3.2.2
  *   lib/armeabi-v7a/libschp.so              4371571 bytes (SONAME libscc.so)
  *
  * The engine is Gameloft's in-house Irrlicht fork -- the same family as
@@ -23,7 +23,7 @@
 
 /* The package the APK declares. The runtime's Android path translation
  * (/data/data/<pkg>/files, /data/app/<pkg>-1/base.apk) is built around it. */
-#define PORT_PACKAGE "com.gameloft.android.GAND.GloftSCHP"
+#define PORT_PACKAGE "com.gameloft.android.GAND.GloftSCHP.ML"
 
 /* The engine library, as the APK's lib/armeabi-v7a entry is named. */
 #define SCHP_LIB      "libschp.so"
@@ -49,7 +49,7 @@
   {.what = "the game",                                                                   \
    .name = "Splinter Cell Conviction.apk",                                               \
    .need = (const char *const[]){"lib/armeabi-v7a/" SCHP_LIB, NULL},                     \
-   .package = "com.gameloft.android.GAND.GloftSCHP",                                     \
+   .package = "com.gameloft.android.GAND.GloftSCHP.ML",                                     \
    .flags = RT_APK_PACKAGE_PREFIX | RT_APK_PACKAGE_BONUS}
 
 /* The engine's audio is Java-side (GLMediaPlayer/GLSoundPool), not OpenSL ES:

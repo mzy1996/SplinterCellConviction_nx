@@ -100,7 +100,7 @@ Chinese text.
 
 The game is played entirely on its own **on-screen HUD**, so every Switch
 button is a touch (or a key) at the control it stands for, in the engine's own
-960×540 space — the same thing the phone's `onTouchEvent` forwarded
+854×480 space — the same thing the phone's `onTouchEvent` forwarded
 (`nativeOnTouch(source, type, x, 540-y, pointerId)`).
 
 | Switch | Action | The HUD control |
@@ -164,7 +164,7 @@ Written on the first start, next to the NRO.
 |---|---|
 | `[display] resolution` | `720`, `1080` or `auto` |
 | `[display] fps` | `60` or `30` |
-| `[display] engine_width` / `engine_height` | the surface the engine is told it has (960×540) |
+| `[display] engine_width` / `engine_height` | the surface the engine is told it has (854×480, the Xperia Play's) |
 | `[game] language` | `ch` (default), `en fr de es it jp kr`, or `auto` |
 | `[game] device_profile` | what `GameRenderer.isMotoPhone()` answers: **14** = Xperia Play R800 |
 | `[controls]` | the HUD positions, `look_sensitivity`, `invert_y`, `deadzone` |
@@ -202,8 +202,8 @@ The import table is generated: `tools/gen_needed.py` refreshes
 | `tools/` | build, packaging, checking and the analysis aids |
 | `docs/` | what was read out of the APK and the engine, and the port's status |
 
-The engine is told its surface is 960×540 (the space its own touch code is
-written in) and the port scales `glViewport`/`glScissor` on the window by 1.333
+The engine is told its surface is the Xperia Play's 854×480 (the size this
+data set was authored for) and the port scales `glViewport`/`glScissor` on the window by 1.333
 to fill 1280×720 — both are 16:9.
 
 **Textures.** The `.pack` files are ordinary ZIP archives that the engine reads

@@ -90,7 +90,7 @@ sdmc:/switch/SplinterCellConviction_nx/
 ## 操作
 
 游戏的交互全部在屏幕上的 **HUD** 上，因此每个 Switch 按键都是一次"控件位置的触摸"
-（或按键），坐标系用引擎自己的 960×540——和手机 `onTouchEvent` 转发的东西完全一致
+（或按键），坐标系用引擎自己的 854×480（Xperia Play 的分辨率）——和手机 `onTouchEvent` 转发的东西完全一致
 （`nativeOnTouch(source, type, x, 540-y, pointerId)`）。
 
 | Switch | 动作 | 对应控件 |
@@ -149,7 +149,7 @@ python3 tools/make_icon.py          # 需要 Pillow；读 work/apk 里的 APK
 |---|---|
 | `[display] resolution` | `720`、`1080` 或 `auto` |
 | `[display] fps` | `60` 或 `30` |
-| `[display] engine_width` / `engine_height` | 告诉引擎的表面尺寸（960×540） |
+| `[display] engine_width` / `engine_height` | 告诉引擎的表面尺寸（854×480，Xperia Play 的分辨率） |
 | `[game] language` | `ch`（默认）、`en fr de es it jp kr`，或 `auto` |
 | `[game] device_profile` | `GameRenderer.isMotoPhone()` 的返回值：**14** = Xperia Play R800 |
 | `[controls]` | 各 HUD 坐标、`look_sensitivity`、`invert_y`、`deadzone` |
@@ -184,7 +184,7 @@ APK 已解到 `work/apk` 时还会跑 `tools/check_port.py`：NSO 有问题或�
 | `tools/` | 构建、打包、校验与分析小工具 |
 | `docs/` | 从 APK 和引擎里读出来的东西，以及移植状态 |
 
-引擎被告知屏幕是 960×540（它自己的触摸代码就写在这个空间里），移植层把窗口帧缓冲上的
+引擎被告知屏幕是 Xperia Play 的 854×480（这份数据就是按它做的），移植层把窗口帧缓冲上的
 `glViewport`/`glScissor` 放大 1.333 倍填满 1280×720（两者都是 16:9）。
 
 **贴图。** `.pack` 就是普通 ZIP，由引擎自己的 `CZipReader` 读取。里面两种格式：

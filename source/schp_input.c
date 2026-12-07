@@ -2,19 +2,22 @@
  * way the game's Java activity fed it.
  *
  * The game is played entirely on its own on-screen HUD, so every Switch
- * button is a synthetic touch (or a key) at the HUD control it stands for,
- * in the engine's own coordinate space. The Java activity forwarded touches
- * with
+ * button is a synthetic touch (or a key) at the HUD control it stands for.
+ * The Java activity forwarded touches with
  *
  *   GameGLSurfaceView.nativeOnTouch(source, type, x, 540 - y, pointerId)
  *
  * where type is 0 = press, 1 = release, 2 = drag (see docs/RE_NOTES.md, read
- * out of SCHP.onTouchEvent) and the 540 is the game's own virtual height: the
- * game works in a 960x540 landscape space and the engine scales it. This file
- * sends exactly that.
+ * out of SCHP.onTouchEvent). The engine takes those in *its own* pixels, so
+ * everything here is expressed against the reference screen the HUD was
+ * measured in (854x480, the Xperia Play's) and converted to whatever the
+ * engine was actually told at run time: change [display] engine_width/height
+ * to 960x540 or 1280x720 and the controls still land on the same widgets.
+ * The same goes the other way for the panel's own touches, which arrive in
+ * window pixels and are scaled to the engine's space.
  *
- * Keys go through SCHP.nativeOnKeyDown/Up(keyCode, scanCode); the D-pad, BACK
- * and MENU codes are the ones the engine compares against.
+ * Keys go through SCHP.nativeOnKeyDown/Up(keyCode, scanCode); the D-pad codes
+ * are the ones the engine compares against.
  * MIT.
  */
 #include <stdio.h>
@@ -30,6 +33,27 @@
 #include "util.h"
 
 #define TOUCH_SOURCE 0x100008 /* what the Java activity passes on a real phone */
+
+/* ---------------------------------------------------------- the HUD's space
+ * The [controls] coordinates in config.ini are pixels of the reference screen
+ * the layout was drawn for -- the Xperia Play's 854x480. The engine is told
+ * whatever [display] engine_width/height says (854x480 by default), and every
+ * coordinate goes through these before it is sent, so the controls follow the
+ * size and stay on their widgets. At 854x480 they are the identity. */
+#define HUD_REF_W SCHP_REF_W
+#define HUD_REF_H SCHP_REF_H
+
+static int hud_x(int x) {
+  return g_schp_screen_w > 0 ? x * g_schp_screen_w / HUD_REF_W : x;
+}
+static int hud_y(int y) {
+  return g_schp_screen_h > 0 ? y * g_schp_screen_h / HUD_REF_H : y;
+}
+/* A radius or a distance: the vertical ratio (a 16:9 space scales both axes
+ * by the same factor, so either would do). */
+static int hud_d(int d) {
+  return g_schp_screen_h > 0 ? d * g_schp_screen_h / HUD_REF_H : d;
+}
 
 typedef void (*fn_touch)(void *, void *, int, int, int, int, int);
 typedef void (*fn_key)(void *, void *, int, int);
@@ -113,7 +137,7 @@ static void key_send(int code, int down) {
 }
 
 /* --------------------------------------------------------------- the panel */
-/* The panel's touches are in window pixels; the engine's space is 960x540. */
+/* The panel's touches are in window pixels; the engine's space is 854x480. */
 static void panel_touches(void) {
   if (!g_schp_cfg.touch || !s_touch_ready)
     return;
@@ -126,7 +150,7 @@ static void panel_touches(void) {
     return;
   }
   int w = 1280, h = 720;
-  dcr_window_size(&w, &h);
+  dcr_window_size(&w, &h); /* the panel is in window pixels, the engine is not */
   for (u32 i = 0; i < ts.count && i < 8; i++) {
     const int x = (int)((long)ts.touches[i].x * g_schp_screen_w / (w > 0 ? w : 1280));
     const int y = (int)((long)ts.touches[i].y * g_schp_screen_h / (h > 0 ? h : 720));
@@ -170,11 +194,12 @@ static void axis_to_stick(float lx, float ly) {
   }
   /* The engine's stick reads a finger *held* at a deflection, not a drag:
    * press once and move it while the stick is pushed. */
-  const int r = g_schp_cfg.stick_r;
-  const int x = g_schp_cfg.stick_x + (int)(lx * (float)r);
-  const int y = g_schp_cfg.stick_y - (int)(ly * (float)r);
+  const int r = hud_d(g_schp_cfg.stick_r);
+  const int cx = hud_x(g_schp_cfg.stick_x), cy = hud_y(g_schp_cfg.stick_y);
+  const int x = cx + (int)(lx * (float)r);
+  const int y = cy - (int)(ly * (float)r);
   if (!s_finger[FINGER_STICK].down)
-    finger_down(FINGER_STICK, g_schp_cfg.stick_x, g_schp_cfg.stick_y);
+    finger_down(FINGER_STICK, cx, cy);
   finger_move(FINGER_STICK, x, y);
 }
 
@@ -188,23 +213,23 @@ static void look_stick(float rx, float ry) {
   }
   /* The camera is turned by dragging across empty screen, so the finger is
    * placed, dragged for a while, then lifted and replaced: a swipe. */
+  const int cx = hud_x(g_schp_cfg.camera_x), cy = hud_y(g_schp_cfg.camera_y);
+  const int r = hud_d(g_schp_cfg.camera_r);
   const int step = (int)(g_schp_cfg.look_sensitivity *
-                         (float)(s_finger[FINGER_LOOK].down ? 26 : 4));
+                         (float)hud_d(s_finger[FINGER_LOOK].down ? 26 : 4));
   int x = s_finger[FINGER_LOOK].x + (int)(rx * (float)step);
   int y = s_finger[FINGER_LOOK].y + (int)((g_schp_cfg.invert_y ? ry : -ry) * (float)step);
-  const int r = g_schp_cfg.camera_r;
   if (!s_finger[FINGER_LOOK].down) {
-    s_finger[FINGER_LOOK].x = g_schp_cfg.camera_x;
-    s_finger[FINGER_LOOK].y = g_schp_cfg.camera_y;
-    finger_down(FINGER_LOOK, g_schp_cfg.camera_x, g_schp_cfg.camera_y);
+    s_finger[FINGER_LOOK].x = cx;
+    s_finger[FINGER_LOOK].y = cy;
+    finger_down(FINGER_LOOK, cx, cy);
     return;
   }
-  if (x < g_schp_cfg.camera_x - r || x > g_schp_cfg.camera_x + r || y < g_schp_cfg.camera_y - r ||
-      y > g_schp_cfg.camera_y + r) {
+  if (x < cx - r || x > cx + r || y < cy - r || y > cy + r) {
     /* Out of the drag's reach: lift and start again from the centre, which is
      * what a finger does when it runs out of screen. */
     finger_up(FINGER_LOOK);
-    finger_down(FINGER_LOOK, g_schp_cfg.camera_x, g_schp_cfg.camera_y);
+    finger_down(FINGER_LOOK, cx, cy);
     return;
   }
   finger_move(FINGER_LOOK, x, y);
@@ -250,10 +275,12 @@ void schp_input_poll(void) {
       {HidNpadButton_X, 0, 0},
       {HidNpadButton_Y, 0, 0},
   };
-  const int bx[6] = {g_schp_cfg.fire_x,   g_schp_cfg.aim_x,    g_schp_cfg.crouch_x,
-                     g_schp_cfg.action_x, g_schp_cfg.jump_x,   g_schp_cfg.reload_x};
-  const int by[6] = {g_schp_cfg.fire_y,   g_schp_cfg.aim_y,    g_schp_cfg.crouch_y,
-                     g_schp_cfg.action_y, g_schp_cfg.jump_y,   g_schp_cfg.reload_y};
+  const int bx[6] = {hud_x(g_schp_cfg.fire_x),   hud_x(g_schp_cfg.aim_x),
+                     hud_x(g_schp_cfg.crouch_x), hud_x(g_schp_cfg.action_x),
+                     hud_x(g_schp_cfg.jump_x),   hud_x(g_schp_cfg.reload_x)};
+  const int by[6] = {hud_y(g_schp_cfg.fire_y),   hud_y(g_schp_cfg.aim_y),
+                     hud_y(g_schp_cfg.crouch_y), hud_y(g_schp_cfg.action_y),
+                     hud_y(g_schp_cfg.jump_y),   hud_y(g_schp_cfg.reload_y)};
   for (unsigned i = 0; i < 6; i++) {
     const int slot = 3 + (int)i;
     if (pressed & k_buttons[i].mask)
@@ -281,7 +308,7 @@ void schp_input_poll(void) {
 
   /* + also taps the HUD's pause button, where the game has one. */
   if (pressed & HidNpadButton_Plus)
-    tap(g_schp_cfg.pause_x, g_schp_cfg.pause_y);
+    tap(hud_x(g_schp_cfg.pause_x), hud_y(g_schp_cfg.pause_y));
 }
 
 void schp_input_shutdown(void) {

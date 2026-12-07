@@ -246,6 +246,10 @@ static int play_one(const char *path) {
   }
 
   const int64_t period = 1000000000LL * h.fps_den / (h.fps_num ? h.fps_num : 24);
+  /* No vsync while the video runs: a slow decode must not be turned into a
+   * missed frame by the present's own wait, and the audio clock is what paces
+   * this anyway. The configured interval comes back afterwards. */
+  schp_gl_set_interval(0);
 
   int16_t *pcm = NULL;
   int audio_on = 0;
@@ -322,6 +326,8 @@ static int play_one(const char *path) {
       if (elapsed < due_wall)
         svcSleepThread(due_wall - elapsed);
     }
+    if (i < 3 || (i % 120) == 0)
+      debugPrintf("[intro] frame %u of %u\n", (unsigned)i, (unsigned)h.count);
     if (fseek(f, (long)index[i * 2], SEEK_SET) != 0)
       break;
     if (fread(jpeg, 1, index[i * 2 + 1], f) != index[i * 2 + 1])
@@ -352,7 +358,11 @@ static int play_one(const char *path) {
       }
     }
     draw_frame(sw, sh);
+    if (drawn == 0)
+      debugPrintf("[intro] frame 0 drawn (%dx%d), presenting\n", w, ht);
     schp_gl_swap();
+    if (drawn == 0)
+      debugPrintf("[intro] frame 0 presented\n");
     drawn++;
   }
   debugPrintf("[intro] %u frames drawn, audio at %u ms\n", (unsigned)drawn,
@@ -367,6 +377,7 @@ static int play_one(const char *path) {
   gl.disable_client(GL_TEXTURE_COORD_ARRAY);
   if (audio_on)
     rt_audout_pump_stop();
+  schp_gl_set_interval(g_schp_cfg.swap_interval);
   free(pcm);
   debugPrintf("[intro] done\n");
   {
@@ -387,6 +398,10 @@ static int play_one(const char *path) {
 int schp_intro_play(void) {
   static const char *const names[] = {"Intro.mjpeg", "intro.mjpeg", "logo.mjpeg"};
   int played = 0;
+  if (g_schp_cfg.skip_intro) {
+    debugPrintf("[intro] skipped ([video] skip_intro)\n");
+    return 0;
+  }
   for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
     char path[DCR_PATH_MAX];
     snprintf(path, sizeof path, "%s/%s", dcr_game_root(), names[i]);

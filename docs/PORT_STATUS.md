@@ -19,14 +19,36 @@ APK. What that means, honestly:
 | The language switch | disassembled: `cmp r6,#7` + 8-way `tbb`, index 7 = Chinese |
 | the PVRTC decoder | `schp_pvrtc.c` is the decoder the sibling ports validated on hardware |
 
-## Not proven (a hardware run is the next step)
+## First hardware run (recorded here)
+
+The debug.log of the first run on a console, in order:
+
+* boot, setup from the APK, `classlib` list, `libschp.so` mapped, the data
+  folder found, the guest cwd set -- all as designed;
+* the OES aliases resolved (`glGenFramebuffersOES -> glGenFramebuffers`, ...);
+* `[egl] GLES 1 context, window 1280x720, engine 854x480`, nouveau NV120,
+  `OpenGL ES-CM 1.1 Mesa 20.1.0-rc3`;
+* the intro's file opened (3697 frames, 1024x768 at 30/1), its texture
+  allocated, the audio pump started, the viewport set -- **and then the log
+  stopped, with a black screen.**
+
+That last line was the whole bug: the first `glTexEnvi` call (the intro's
+`GL_REPLACE` texture setup) went into the `GL_COMBINE` wrapper in
+`schp_gl_oes.c`, which re-resolved `glTexEnvi` through `dcr_gl_lookup` -- and
+that answers the wrapper itself, so it called itself forever and overflowed the
+stack. The fix is to keep the driver's own pointer handed in by
+`port_gl_wrap` and never look it up again. The same run also showed the APK's
+package is `...GloftSCHP.ML` (fixed) and the engine being told 854x480 (kept:
+it is the size this data set was authored for).
+
+## Not proven yet
 
 1. **The first frame.** Nothing here has drawn a picture. The three things to
    watch in `debug.log`, in order:
-   * `[egl] GLES 1 context, window 1280x720, engine 960x540` — if instead there
+   * `[egl] GLES 1 context, window 1280x720, engine 854x480` — if instead there
      is a `no usable window config` line, the EGL config list in `schp_gl.c` is
      what to widen;
-   * `[schp] GameRenderer.nativeInit(14, 960, 540, 7)`, then the first
+   * `[schp] GameRenderer.nativeInit(14, 854, 480, 7)`, then the first
      `[gl] glViewport(...)` lines (the engine's own size, then the scaled one);
    * `frame 1 presented`.
 2. **The HUD positions.** Every synthetic touch lands at a coordinate in
