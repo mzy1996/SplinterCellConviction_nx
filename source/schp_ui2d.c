@@ -106,6 +106,12 @@
 #define VA_FONT_DRAWSTRING 0x3baa5cu
 #define VA_DRIVER_BEGIN2D 0x3f9f44u
 #define VA_DRIVER_END2D 0x3fa184u
+/* setTransform/getTransform: the two engine functions the 2D manager uses to
+ * read the projection beginScene2D cached and to scale the view without
+ * touching GL behind irrlicht's cache.  Both are vtable-only in .text terms
+ * too, so they are called by address here. */
+#define VA_DRIVER_SETTRANSFORM 0x3fa200u
+#define VA_DRIVER_GETTRANSFORM 0x3fa1f0u
 
 /* Menu3DItemManager::DrawItems2D 0x39a344: called by Game::State_MainMenu at
  * 0x3832ca (state mode 3) and by nothing else. The whole body is
@@ -135,7 +141,7 @@ static void (*s_draw2dimage)(void *, void *, void *, void *, void *, unsigned, u
 /* Counters. Everything here runs on the engine's render thread. */
 static unsigned s_n_dispatch, s_n_drawitems2d, s_n_begin, s_n_end, s_n_flush, s_n_font;
 static unsigned s_n_begin2d, s_n_end2d;
-static unsigned s_n_sprite, s_n_fontframe, s_n_draw2dimage, s_n_img_ortho;
+static unsigned s_n_sprite, s_n_fontframe, s_n_draw2dimage;
 static unsigned s_frame, s_frames_done;
 static int s_patched_dispatch, s_patched_drawitems2d, s_patched_begin, s_patched_flush;
 static int s_patched_font, s_patched_begin2d;
@@ -149,9 +155,19 @@ static int s_n_pairs;
 
 static uintptr_t gva(uint32_t off) { return s_base + off; }
 
+/* Every function pointer in this engine's vtables is a Thumb entry, so its low
+ * bit is set: the log of the first run showed `slot 0x50e6a4 holds 0x38377f45,
+ * not 0x38377f44 -- left alone` for all seven driver slots, i.e. every probe
+ * was silently skipped and `b2d` could never leave 0/0.  Compare and save the
+ * *code* address, and hand the original back as a Thumb entry (|1) so calling
+ * it cannot switch the core to ARM state.  The host hooks are Thumb functions
+ * too, so their own addresses already carry bit 0. */
+static uint32_t va_code(uint32_t off) { return (uint32_t)gva(off) & ~1u; }
+static uint32_t va_thumb(uint32_t off) { return (uint32_t)gva(off) | 1u; }
+
 static int slot_holds(uint32_t slot, uint32_t expected) {
   uint32_t cur = *(volatile uint32_t *)gva(slot);
-  return cur == (uint32_t)gva(expected);
+  return (cur & ~1u) == va_code(expected);
 }
 
 /* Replace a vtable slot that must hold `expected` with `hook`; report when it
@@ -160,18 +176,139 @@ static int hook_slot(uint32_t slot, uint32_t expected, void *hook, const char *w
                      void (**original)(void *)) {
   uint32_t *p = (uint32_t *)gva(slot);
   uint32_t cur = *p;
-  if (cur != (uint32_t)gva(expected)) {
+  if ((cur & ~1u) != va_code(expected)) {
     debugPrintf("[2d] %s: slot %#x holds %#x, not %#x -- left alone\n", what, (unsigned)slot,
-                (unsigned)cur, (unsigned)gva(expected));
+                (unsigned)cur, (unsigned)va_thumb(expected));
     return 0;
   }
   if (original)
-    *original = (void (*)(void *))gva(expected);
+    *original = (void (*)(void *))(uintptr_t)va_thumb(expected);
   *p = (uint32_t)(uintptr_t)hook;
   debugPrintf("[2d] %s: slot %#x: %#x -> %#x (host)\n", what, (unsigned)slot, (unsigned)cur,
               (unsigned)(uint32_t)(uintptr_t)hook);
   return 1;
 }
+
+/* ------------------------------------------------ the 2D segment manager
+ *
+ * The 2D projection is CCommonGLDriver::beginScene2D 0x3f9f44 (setTransform
+ * with 2/w, -2/h) and endScene2D 0x3fa184 restores the 3D matrices.  The
+ * engine's own begin/end are reached only through the driver vtable
+ * (Game::paint 0x2ce376..0x2ce392 calls vptr+0x28 / vptr+0x2c, and with the
+ * driver vptr at 0x50e67c those are exactly the 0x50e6a4 / 0x50e6a8 slots
+ * this file patches).  When that pair runs, the port must do nothing but
+ * observe: a second begin would overwrite the saved 3D matrices.
+ *
+ * If a 2D submission (CSprite::PaintFrame, CFont::DrawString, draw2DImage)
+ * arrives while the engine is NOT inside its bracket -- e.g. because the
+ * engine's own draw path left the 2D state -- the port supplies the pair
+ * itself, through the very same functions, so the driver's matrix cache sees
+ * a normal setTransform/restore sequence and cannot go stale.  The segment is
+ * closed at the first 3D draw after it, or at the frame boundary.
+ */
+static void *s_driver;          /* CCommonGLDriver*, captured from draw2DImage */
+static int s_engine_2d;         /* depth of the engine's own beginScene2D */
+static int s_supplied_2d;       /* the port called the original beginScene2D */
+static int s_in_transition;     /* inside begin/end: no re-entry, no recursion */
+static unsigned s_supplied_begins, s_supplied_ends;
+static int s_design_w, s_design_h; /* last window-space viewport the engine asked for */
+static unsigned s_design_frame, s_current_frame;
+static unsigned s_design_logged;
+
+static void (*s_settransform)(void *, int, const float *);
+static const float *(*s_gettransform)(void *, int);
+
+/* E_TRANSFORMATION_STATE in this build (setTransform 0x3fa200 stores state 0
+ * at +0x188, 1 at +0x1cc, 2 at +0x210 and applyMatricesChanges 0x3fc814
+ * composes +0x188 * +0x1cc into the modelview and uploads +0x210 as the
+ * projection; getTransform 0x3fa1f0 returns this+0x188+state*0x44). */
+#define ETS_VIEW 0
+#define ETS_PROJECTION 2
+
+/* The design-space pass: the engine sets its viewport to 960x540 (loading and
+ * store UI), 854x480 (the phone layout) or 480x320 (lib2D) but the window,
+ * and therefore CCommonGLDriver::getCurrentRenderTargetSize(), is 1280x720.
+ * beginScene2D then builds a 1280x720 ortho, and content authored in the
+ * design space comes out as a 960x540 rectangle in the top-left corner.
+ * Scaling the *modelview* through the engine's own setTransform keeps the
+ * driver's cache coherent (the view matrix is a cached member, uploaded by
+ * the engine's applyMatricesChanges 0x3fc814 as view*world), unlike touching
+ * glScalef/glOrthof behind irrlicht's back. */
+static void ui2d_note_viewport(int design_w, int design_h) {
+  s_design_w = design_w;
+  s_design_h = design_h;
+  if (design_w > 0)
+    s_design_frame = s_current_frame;
+}
+
+static void ui2d_apply_design_scale(void) {
+  if (!s_driver || !s_gettransform || !s_settransform)
+    return;
+  if (s_design_w <= 0 || s_design_h <= 0 || s_design_frame != s_current_frame)
+    return;
+  const float *proj = s_gettransform(s_driver, ETS_PROJECTION);
+  if (!proj || proj[0] == 0.0f || proj[5] == 0.0f)
+    return;
+  const float proj_w = 2.0f / proj[0];
+  const float proj_h = -2.0f / proj[5];
+  /* Only when the projection in force covers a *larger* space than the design
+   * space: then the design-space coordinates are being mapped into a corner. */
+  if (!(proj_w > (float)s_design_w * 1.01f && proj_h > (float)s_design_h * 1.01f))
+    return;
+  const float sx = proj_w / (float)s_design_w;
+  const float sy = proj_h / (float)s_design_h;
+  /* 16 floats + the byte setTransform's 65-byte memcpy reads after them. */
+  static float view[20];
+  for (unsigned i = 0; i < 20; i++)
+    view[i] = 0.0f;
+  view[0] = sx;
+  view[5] = sy;
+  view[10] = 1.0f;
+  view[15] = 1.0f;
+  s_settransform(s_driver, ETS_VIEW, view);
+  if (s_design_logged++ < 4)
+    debugPrintf("[2d] design space %dx%d under a %dx%d 2D projection: the 2D pass is scaled by "
+                "%.3fx (engine setTransform ETS_VIEW)\n",
+                s_design_w, s_design_h, (int)(proj_w + 0.5f), (int)(proj_h + 0.5f), (double)sx);
+}
+
+/* Called before a 2D submission.  Does nothing when the engine's own
+ * beginScene2D already ran: its saved 3D matrices are the ones endScene2D must
+ * restore. */
+static void ui2d_begin_if_needed(const char *why) {
+  if (s_in_transition || s_supplied_2d || s_engine_2d > 0 || !s_driver || !s_begin2d)
+    return;
+  s_in_transition = 1;
+  s_begin2d(s_driver);
+  s_supplied_2d = 1;
+  s_in_transition = 0;
+  if (s_supplied_begins++ < 4)
+    debugPrintf("[2d] beginScene2D supplied by the port (%s)\n", why);
+  ui2d_apply_design_scale();
+}
+
+/* Close a supplied segment.  Called before a 3D draw (the 3D pass sets its own
+ * matrices, so the restore is what endScene2D is for) and at the frame
+ * boundary.  Never closes the engine's own bracket. */
+void schp_ui2d_end_if_supplied(const char *why) {
+  if (s_in_transition || !s_supplied_2d)
+    return;
+  s_in_transition = 1;
+  s_supplied_2d = 0;
+  if (s_end2d)
+    s_end2d(s_driver);
+  s_in_transition = 0;
+  if (s_supplied_ends++ < 4)
+    debugPrintf("[2d] endScene2D supplied by the port (%s)\n", why);
+}
+
+void schp_ui2d_begin_if_needed(const char *why) { ui2d_begin_if_needed(why); }
+
+void schp_ui2d_note_viewport(int design_w, int design_h) {
+  ui2d_note_viewport(design_w, design_h);
+}
+
+void schp_ui2d_frame_boundary(unsigned frame) { s_current_frame = frame; }
 
 /* ---------------------------------------------------------------- the hooks */
 
@@ -259,24 +396,37 @@ static void hk_font_drawstring(void *self, const void *text, unsigned x_bits, un
                 s_n_font + 1, fx.f, fy.f, flags, color, self);
   }
   s_n_font++;
-  s_font_drawstring(self, text, x_bits, y_bits, flags, color, a6, a7, a8, a9, a10);
+  ui2d_begin_if_needed("CFont::DrawString");
+  if (s_font_drawstring)
+    s_font_drawstring(self, text, x_bits, y_bits, flags, color, a6, a7, a8, a9, a10);
 }
 
-/* The driver's own 2D bracket. If these never run, the menus are being drawn
- * with whatever projection the 3D pass left behind -- the failure mode this
- * port is chasing. */
+/* The driver's own 2D bracket.  Game::paint calls exactly these slots
+ * (vptr+0x28 / vptr+0x2c), so they tell the port whether the engine has
+ * already entered 2D for the pass the menu draws in. */
 static void hk_begin2d(void *self) {
   if (s_n_begin2d < 8)
     debugPrintf("[2d] driver beginScene2D entered (driver %p)\n", self);
   s_n_begin2d++;
-  s_begin2d(self);
+  s_driver = self;
+  s_engine_2d++;
+  if (s_begin2d)
+    s_begin2d(self);
+  ui2d_apply_design_scale();
 }
 
 static void hk_end2d(void *self) {
   if (s_n_end2d < 8)
     debugPrintf("[2d] driver endScene2D entered\n");
   s_n_end2d++;
-  s_end2d(self);
+  if (s_engine_2d > 0)
+    s_engine_2d--;
+  else
+    debugPrintf("[2d] endScene2D without a begin (the engine's bracket is odd)\n");
+  if (s_supplied_2d)
+    debugPrintf("[2d] the engine ended a segment the port had supplied\n");
+  if (s_end2d)
+    s_end2d(self);
 }
 
 /* CSprite::PaintFrame: the engine's own 2D sprite submitter. State_MainMenu's
@@ -292,7 +442,9 @@ static void hk_sprite_frame(void *self, int frame, unsigned x_bits, unsigned y_b
                 s_n_sprite + 1, frame, fx.f, fy.f, color, self);
   }
   s_n_sprite++;
-  s_paint_frame(self, frame, x_bits, y_bits, flags, a5, a6, color);
+  ui2d_begin_if_needed("CSprite::PaintFrame");
+  if (s_paint_frame)
+    s_paint_frame(self, frame, x_bits, y_bits, flags, a5, a6, color);
 }
 
 /* The font's own copy of the same slot (CFont derives from CSprite). */
@@ -301,7 +453,9 @@ static void hk_font_frame(void *self, int frame, unsigned x_bits, unsigned y_bit
   if (s_n_fontframe < 8)
     debugPrintf("[2d] CFont(sprite)::PaintFrame #%u frame %d\n", s_n_fontframe + 1, frame);
   s_n_fontframe++;
-  s_font_paint_frame(self, frame, x_bits, y_bits, flags, a5, a6, color);
+  ui2d_begin_if_needed("CFont::PaintFrame");
+  if (s_font_paint_frame)
+    s_font_paint_frame(self, frame, x_bits, y_bits, flags, a5, a6, color);
 }
 
 /* ------------------------------------------------ the 2D projection itself
@@ -381,21 +535,19 @@ static void ui2d_projection_end(int saved_mode) {
   s_gl2d.matrixmode(saved_mode);
 }
 
-/* CCommonGLDriver::draw2DImage: every 2D image the engine submits ends here. */
+/* CCommonGLDriver::draw2DImage: every 2D image the engine submits ends here.
+ * This is also the first place the driver object is seen (self *is* the
+ * CCommonGLDriver), so the 2D segment manager takes its `this` from here. */
 static void hk_draw2dimage(void *self, void *tex, void *pos, void *src, void *clip, unsigned color,
                            unsigned alpha) {
   if (s_n_draw2dimage < 8)
     debugPrintf("[2d] driver draw2DImage #%u tex %p colour %#x alpha %u (driver %p)\n",
                 s_n_draw2dimage + 1, tex, color, alpha, self);
   s_n_draw2dimage++;
-  /* MEASUREMENT ONLY. An earlier build wrapped this call in the 2D projection
-   * (push/ortho/pop around every image) and that broke the engine's own
-   * matrix bookkeeping: irrlicht's driver caches its matrices and re-uploads
-   * them only when it believes they changed, so changing them behind its back
-   * left the 3D pass drawing with the 2D projection -- models gone, scaling
-   * wrong, menu still missing. The matrices are therefore left alone; the
-   * count is here so the log says how often the entry is reached. */
-  s_n_img_ortho++;
+  s_driver = self;
+  ui2d_begin_if_needed("draw2DImage");
+  if (s_draw2dimage)
+    s_draw2dimage(self, tex, pos, src, clip, color, alpha);
 }
 
 /* Menu3DItemManager::DrawItems2D, called from State_MainMenu's mode-3 pass.
@@ -457,11 +609,13 @@ static int patch_drawitems2d(void) {
  * boundary as far as the 2D pass is concerned, so the summary is printed when
  * the next frame's mode-3 dispatch arrives. */
 static void frame_summary(void) {
-  if (s_frames_done < 8 || s_frames_done == 299 || (s_frames_done % 3600) == 0)
+  if (s_frames_done < 8 || s_frames_done == 120 || s_frames_done == 299 || s_frames_done == 699 ||
+      s_frames_done == 999 || s_frames_done == 1399 || (s_frames_done % 3600) == 0)
     debugPrintf("[2d] frame %u: begin=%u flush=%u draws=%u font=%u b2d=%u/%u sprite=%u/%u "
-                "img=%u states=%u\n",
+                "img=%u states=%u supplied=%u/%u engine2d=%d\n",
                 s_frame + 1, s_n_begin, s_n_flush, s_n_drawitems2d, s_n_font, s_n_begin2d,
-                s_n_end2d, s_n_sprite, s_n_fontframe, s_n_draw2dimage, s_n_dispatch);
+                s_n_end2d, s_n_sprite, s_n_fontframe, s_n_draw2dimage, s_n_dispatch,
+                s_supplied_begins, s_supplied_ends, s_engine_2d);
   /* After a while with nothing at all on the 2D side, say so once: that is the
    * measurement that matters if the UI stays invisible. */
   if (s_frames_done == 120 && !s_n_begin && !s_n_flush && !s_n_drawitems2d && !s_n_font)
@@ -485,22 +639,25 @@ static void hk_dispatch_frames(void *self, int state, int mode) {
 void schp_ui2d_hooks(so_module *mod) {
   s_mod = mod;
   s_base = (uintptr_t)mod->load_virtbase;
+  s_settransform = (void (*)(void *, int, const float *))(uintptr_t)va_thumb(VA_DRIVER_SETTRANSFORM);
+  s_gettransform = (const float *(*)(void *, int))(uintptr_t)va_thumb(VA_DRIVER_GETTRANSFORM);
 
   debugPrintf("[2d] probes: DispatchState slot %#x, DrawItems2D %#x, Graphics2D %#x/%#x/%#x, "
-              "CFont::DrawString slot %#x, driver beginScene2D slot %#x\n",
+              "CFont::DrawString slot %#x, driver beginScene2D slot %#x, setTransform %#x\n",
               VA_GAME_DISPATCH_SLOT, VA_DRAWITEMS2D, VA_G2D_BEGIN_SLOT, VA_G2D_END_SLOT,
-              VA_G2D_FLUSH_SLOT, VA_FONT_DRAWSTRING_SLOT, VA_DRIVER_BEGIN2D_SLOT);
+              VA_G2D_FLUSH_SLOT, VA_FONT_DRAWSTRING_SLOT, VA_DRIVER_BEGIN2D_SLOT,
+              (unsigned)va_thumb(VA_DRIVER_SETTRANSFORM));
 
   /* Game vtable vfn0 = DispatchState (its own signature is (void*,int,int)). */
   if (slot_holds(VA_GAME_DISPATCH_SLOT, VA_GAME_DISPATCH)) {
-    s_game_dispatch = (void (*)(void *, int, int))gva(VA_GAME_DISPATCH);
+    s_game_dispatch = (void (*)(void *, int, int))(uintptr_t)va_thumb(VA_GAME_DISPATCH);
     *(uint32_t *)gva(VA_GAME_DISPATCH_SLOT) = (uint32_t)(uintptr_t)&hk_dispatch_frames;
     s_patched_dispatch = 1;
     debugPrintf("[2d] Game::DispatchState: slot %#x -> host logger\n", VA_GAME_DISPATCH_SLOT);
   } else {
     debugPrintf("[2d] Game::DispatchState: slot %#x holds %#x, not %#x -- left alone\n",
                 VA_GAME_DISPATCH_SLOT, (unsigned)*(uint32_t *)gva(VA_GAME_DISPATCH_SLOT),
-                (unsigned)gva(VA_GAME_DISPATCH));
+                (unsigned)va_thumb(VA_GAME_DISPATCH));
   }
 
   s_patched_begin = hook_slot(VA_G2D_BEGIN_SLOT, VA_G2D_BEGIN, (void *)&hk_g2d_begin,
@@ -513,16 +670,16 @@ void schp_ui2d_hooks(so_module *mod) {
   /* CFont::DrawString's vtable slot (0x58 into the address point). */
   {
     uint32_t *p = (uint32_t *)gva(VA_FONT_DRAWSTRING_SLOT);
-    if (*p == (uint32_t)gva(VA_FONT_DRAWSTRING)) {
+    if ((*p & ~1u) == va_code(VA_FONT_DRAWSTRING)) {
       s_font_drawstring =
           (void (*)(void *, const void *, unsigned, unsigned, unsigned, unsigned, unsigned,
-                    unsigned, unsigned, unsigned, unsigned))gva(VA_FONT_DRAWSTRING);
+                    unsigned, unsigned, unsigned, unsigned))(uintptr_t)va_thumb(VA_FONT_DRAWSTRING);
       *p = (uint32_t)(uintptr_t)&hk_font_drawstring;
       s_patched_font = 1;
       debugPrintf("[2d] CFont::DrawString: slot %#x -> host logger\n", VA_FONT_DRAWSTRING_SLOT);
     } else {
       debugPrintf("[2d] CFont::DrawString: slot %#x holds %#x, not %#x -- left alone\n",
-                  VA_FONT_DRAWSTRING_SLOT, (unsigned)*p, (unsigned)gva(VA_FONT_DRAWSTRING));
+                  VA_FONT_DRAWSTRING_SLOT, (unsigned)*p, (unsigned)va_thumb(VA_FONT_DRAWSTRING));
     }
   }
 
@@ -549,21 +706,21 @@ void schp_ui2d_hooks(so_module *mod) {
    * only handles; both forward their arguments untouched. */
   {
     uint32_t *p = (uint32_t *)gva(VA_SPRITE_PAINTFRAME_SLOT);
-    if (*p == (uint32_t)gva(VA_SPRITE_PAINTFRAME)) {
+    if ((*p & ~1u) == va_code(VA_SPRITE_PAINTFRAME)) {
       s_paint_frame = (void (*)(void *, int, unsigned, unsigned, unsigned, unsigned, unsigned,
-                                unsigned))gva(VA_SPRITE_PAINTFRAME);
+                                unsigned))(uintptr_t)va_thumb(VA_SPRITE_PAINTFRAME);
       *p = (uint32_t)(uintptr_t)&hk_sprite_frame;
       debugPrintf("[2d] CSprite::PaintFrame: slot %#x -> host logger\n",
                   VA_SPRITE_PAINTFRAME_SLOT);
     } else {
       debugPrintf("[2d] CSprite::PaintFrame: slot %#x holds %#x, not %#x -- left alone\n",
                   VA_SPRITE_PAINTFRAME_SLOT, (unsigned)*p,
-                  (unsigned)gva(VA_SPRITE_PAINTFRAME));
+                  (unsigned)va_thumb(VA_SPRITE_PAINTFRAME));
     }
     p = (uint32_t *)gva(VA_FONT_PAINTFRAME_SLOT);
-    if (*p == (uint32_t)gva(VA_SPRITE_PAINTFRAME)) {
+    if ((*p & ~1u) == va_code(VA_SPRITE_PAINTFRAME)) {
       s_font_paint_frame = (void (*)(void *, int, unsigned, unsigned, unsigned, unsigned, unsigned,
-                                     unsigned))gva(VA_SPRITE_PAINTFRAME);
+                                     unsigned))(uintptr_t)va_thumb(VA_SPRITE_PAINTFRAME);
       *p = (uint32_t)(uintptr_t)&hk_font_frame;
       debugPrintf("[2d] CFont(sprite)::PaintFrame: slot %#x -> host logger\n",
                   VA_FONT_PAINTFRAME_SLOT);
@@ -577,14 +734,14 @@ void schp_ui2d_hooks(so_module *mod) {
                                       VA_DRAW2DIMAGE_SLOT_ZTC};
     for (int i = 0; i < 3; i++) {
       uint32_t *p = (uint32_t *)gva(slots[i]);
-      if (*p != (uint32_t)gva(VA_DRAW2DIMAGE)) {
+      if ((*p & ~1u) != va_code(VA_DRAW2DIMAGE)) {
         debugPrintf("[2d] draw2DImage: slot %#x holds %#x, not %#x -- left alone\n", (unsigned)slots[i],
-                    (unsigned)*p, (unsigned)gva(VA_DRAW2DIMAGE));
+                    (unsigned)*p, (unsigned)va_thumb(VA_DRAW2DIMAGE));
         continue;
       }
       if (!s_draw2dimage)
-        s_draw2dimage = (void (*)(void *, void *, void *, void *, void *, unsigned, unsigned))gva(
-            VA_DRAW2DIMAGE);
+        s_draw2dimage = (void (*)(void *, void *, void *, void *, void *, unsigned, unsigned))(
+            uintptr_t)va_thumb(VA_DRAW2DIMAGE);
       *p = (uint32_t)(uintptr_t)&hk_draw2dimage;
       debugPrintf("[2d] draw2DImage: slot %#x -> host logger\n", (unsigned)slots[i]);
     }

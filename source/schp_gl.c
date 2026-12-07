@@ -201,9 +201,14 @@ void schp_gl_swap(void) {
     first = 0;
     dcr_boost_first_picture();
   }
+  /* Close a port-supplied 2D segment before the picture is presented (the
+   * engine's own bracket is closed by its endScene2D and is not touched). */
+  schp_ui2d_end_if_supplied("frame end");
   if (s_dpy && s_surf)
     b_eglSwapBuffers(s_dpy, s_surf);
   ui2d_frame_report();
+  /* A design-space note only applies to the frame whose viewport asked for it. */
+  schp_ui2d_frame_boundary(s_frames);
   dcr_boost_launch_tick();
 }
 
@@ -241,6 +246,13 @@ static void my_glViewport(int x, int y, int w, int h) {
   if (!real_viewport)
     return;
   const int ox = x, oy = y, ow = w, oh = h;
+  /* Tell the 2D manager what space the engine asked to draw this pass in: a
+   * 960x540/854x480/480x320 viewport on the window is the engine's design
+   * space, and its 2D projection will need the window/design factor. */
+  if (g_fbo == 0 && schp_gl_is_design_space(ow, oh))
+    schp_ui2d_note_viewport(ow, oh);
+  else
+    schp_ui2d_note_viewport(0, 0);
   /* Two rules, in this order:
    *
    *   1. A pass drawn in one of the engine's design spaces (960x540 for the
@@ -1247,18 +1259,17 @@ static void my_glDrawArrays(unsigned mode, int first, int count) {
   if (!real_drawarrays)
     return;
   const int two_d = draw_is_2d();
-  const int was_on = s_2d.on;
-  /* The 2D rescue is OFF: supplying the projection from the GL layer writes the
-   * matrices behind irrlicht's cache, and the next 3D draw then uses the 2D
-   * projection (models gone, scaling wrong). The 2D projection has to come from
-   * the engine itself. The classification below still runs, for the log. */
-  (void)two_d;
+  /* The 2D segment manager (schp_ui2d.c): a supplied begin is closed before
+   * the first 3D draw, because that pass installs its own matrices; a 2D draw
+   * that the engine's own submit hooks did not reach is the last-chance
+   * trigger for supplying one. The matrices are never written from here --
+   * only the engine's own beginScene2D/endScene2D do that. */
+  if (two_d)
+    schp_ui2d_begin_if_needed("2D draw");
+  else
+    schp_ui2d_end_if_supplied("3D draw");
   real_drawarrays(mode, first, count);
   ui2d_note("glDrawArrays", mode, count, 0);
-  /* The segment ends *after* the 3D draw, never before it: the driver sets its
-   * material state immediately before calling here (setBasicRenderStates), and
-   * restoring over that would undo the state this very draw was given. */
-  (void)was_on;
 }
 
 static void my_glDrawElements(unsigned mode, int count, unsigned type, const void *indices) {
@@ -1271,15 +1282,14 @@ static void my_glDrawElements(unsigned mode, int count, unsigned type, const voi
   if (!real_drawelements)
     return;
   const int two_d = draw_is_2d();
-  const int was_on = s_2d.on;
-  /* The 2D rescue is OFF: supplying the projection from the GL layer writes the
-   * matrices behind irrlicht's cache, and the next 3D draw then uses the 2D
-   * projection (models gone, scaling wrong). The 2D projection has to come from
-   * the engine itself. The classification below still runs, for the log. */
-  (void)two_d;
+  /* See my_glDrawArrays: the supplied 2D segment ends before the first 3D
+   * draw and the engine's own begin/end are never re-entered. */
+  if (two_d)
+    schp_ui2d_begin_if_needed("2D draw");
+  else
+    schp_ui2d_end_if_supplied("3D draw");
   real_drawelements(mode, count, type, indices);
   ui2d_note("glDrawElements", mode, count, type);
-  (void)was_on;
 }
 
 uintptr_t port_gl_wrap(const char *name, uintptr_t real) {

@@ -171,4 +171,18 @@ void schp_request_exit(void);
  * during the module's writable phase, before so_finalize. */
 void schp_ui2d_hooks(so_module *mod);
 
+/* The 2D segment manager (schp_ui2d.c), driven from the GL layer:
+ *   begin_if_needed  -- called before a 2D submission; supplies the engine's
+ *                       own beginScene2D only when it did not run itself.
+ *   end_if_supplied  -- closes a supplied segment at the first 3D draw and at
+ *                       the frame boundary; never closes the engine's own.
+ *   note_viewport    -- records a design-space (960x540/854x480/480x320)
+ *                       viewport request; 0,0 means "not a design space".
+ *   frame_boundary   -- expires a design-space note that was not refreshed in
+ *                       the current frame. */
+void schp_ui2d_begin_if_needed(const char *why);
+void schp_ui2d_end_if_supplied(const char *why);
+void schp_ui2d_note_viewport(int design_w, int design_h);
+void schp_ui2d_frame_boundary(unsigned frame);
+
 #endif /* SCHP_H */
