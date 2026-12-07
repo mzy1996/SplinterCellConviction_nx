@@ -61,7 +61,7 @@ JAVA_METHODS = [
     "loadMovie", "isVideoCompleted", "resetVideo", "detectPhoneLang",
     "detectPhoneManufacturer", "Paused", "OpenGLive", "openBrowser",
     "sendAppToBackground", "Exit", "DebugLog", "GetCurrentTime",
-    "Pause", "isWifiEnabled", "isMotoPhone",
+    "SetIGPLanguage", "Pause", "isWifiEnabled", "isMotoPhone",
 ]
 
 

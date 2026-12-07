@@ -219,6 +219,22 @@ static jvalue h_debug_log(JObj *self, const jvalue *a, const JMethod *m) {
   return jv_none();
 }
 
+/* SCHP.SetIGPLanguage(int): the Java side tells the engine which language its
+ * IGP UI (the cIGP/UIViewController menu layer) should use. The port already
+ * chooses the language itself -- config.ini's "language", which is what
+ * GameRenderer.nativeInit's last argument carries -- so the value is only
+ * logged and remembered; leaving the call unanswered put
+ * "[jni] unhandled static ...SCHP.SetIGPLanguage(I)V" in every run's log. */
+static int s_igp_language = -1;
+
+static jvalue h_set_igp_language(JObj *self, const jvalue *a, const JMethod *m) {
+  (void)self, (void)m;
+  s_igp_language = iarg(a, 0);
+  debugPrintf("[jni] SCHP.SetIGPLanguage(%d) (the port's language is %d, from config.ini)\n",
+              s_igp_language, g_schp_cfg.language);
+  return jv_none();
+}
+
 static jvalue h_current_time(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)a, (void)m;
   return jv_j((jlong)(armTicksToNs(armGetSystemTick()) / 1000000ULL));
@@ -297,6 +313,7 @@ const JMethodDef jni_method_defs[] = {
     {PKG "SCHP", "sendAppToBackground", "()V", h_void_logged},
     {PKG "SCHP", "Exit", "()V", h_exit},
     {PKG "SCHP", "DebugLog", "(Ljava/lang/String;)V", h_debug_log},
+    {PKG "SCHP", "SetIGPLanguage", "(I)V", h_set_igp_language},
     {PKG "SCHP", "launchGetGames", "()V", h_void_logged},
     {PKG "SCHP", "GetCurrentTime", "()J", h_current_time},
     {PKG "SCHP", "Pause", "()V", h_void_logged},

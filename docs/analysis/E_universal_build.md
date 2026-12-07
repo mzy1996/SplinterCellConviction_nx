@@ -515,3 +515,165 @@ texture state, texenv mode, client arrays and bound texture. Those lines, plus w
 `[gl] DXT` counter now runs without a single `GL_INVALID_ENUM`, are the measurement that
 separates "textures" from "draw state" -- neither is claimed here: this build was verified by
 compiling and packaging it, not by running it on hardware.
+
+### 6.4 The 2D (menu/HUD) pass: what it really calls, and why nothing showed
+
+After 6.1-6.3 the textures were provably good -- the player's log showed `0` `GL_INVALID_ENUM`
+and `0` `NvCreateTextureFromDDSEx error`, 60 fps, working touch, menu sound effects on taps
+(`[audio] sound 68`, `sound 70`) and the state machine reaching `State::MainMenu` -- but the 2D
+UI was still invisible. The `[ui]` probe added in 6.3 **never printed a single line**, and
+neither did its `[gl] glOrthox(...)` line. That is the whole clue: the probe was keyed on
+`glOrthox`, and `glOrthox` is not called at all in that run.
+
+**The entry points, from `work/schp2_disasm.txt`.** `glOrthox` is imported (`@plt 0x2cb680`)
+and called from exactly **two** places in the 7.9 MB binary:
+
+| function | address | the 2D setup it performs |
+|---|---|---|
+| `Graphics2D::BeginRendering()` | `0x49ddb0` | `glGetIntegerv(GL_VIEWPORT)` `0x49ddc4`; `glMatrixMode(GL_PROJECTION)` `0x49ddca`; `glPushMatrix` `0x49ddce`; `glMatrixMode(GL_MODELVIEW)` `0x49ddd6`; `glPushMatrix` `0x49ddda`; `glMatrixMode(GL_PROJECTION)` `0x49dde0`; `glLoadIdentity` `0x49dde4`; `glViewport(0,0,w,h)` `0x49ddfa`; **`glOrthox(0, 480<<16, 320<<16, 0, -100<<16, 1000<<16)` `0x49de14`**; `glTranslatef(0,320,0)` `0x49de1e`; `glRotatef(-90,0,0,1)` `0x49de2c`; `glMatrixMode(GL_MODELVIEW)` `0x49de34`; `glLoadIdentity` `0x49de38`; `glDisable(GL_DEPTH_TEST)` `0x49de40`; `glEnable(GL_ALPHA_TEST)` `0x49de48`; `glEnableClientState(GL_VERTEX_ARRAY)` `0x49de50`; `glEnable(GL_BLEND)` `0x49de58`; `glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)` `0x49de64` |
+| `cIGP::setOrientationOrtho()` | `0x492cc0` | `glMatrixMode`/`glLoadIdentity` on both matrices `0x492ccc..0x492cdc`; `glViewport(0,0,w,h)` `0x492cf0`; **`glOrthox(0, w<<16, h<<16, 0, -100<<16, 1000<<16)` `0x492d0a`** |
+
+The translate and the rotate are post-multiplied onto the *projection* matrix (the modelview is
+then loaded with identity): the engine's UI space is the iPhone's 320x480 portrait, mapped onto
+a 480x320 landscape screen. There is **no `glOrthof` import at all** (the engine's 95 `gl*`
+imports carry `glOrthox` only), and the only `glLoadMatrixf`/`glMultMatrixf` users are
+irrlicht's `CCommonGLDriver::applyMatricesChanges` and `::setupArrays` -- the 3D pass.
+`glFrustumf` is called from `cIGP::setOrientation` (the IGP's own 3D). So the 2D projection is
+`glOrthox` and nothing else.
+
+The submission:
+
+| function | address | call |
+|---|---|---|
+| `Graphics2D::Flush()` | `0x49da58` | `glEnableClientState(GL_VERTEX_ARRAY)` `0x49da86`, `(GL_TEXTURE_COORD_ARRAY)` `0x49da8e`, `glEnable(GL_TEXTURE_2D)` `0x49da96`, `glVertexPointer(3, GL_FIXED, 0, buf)` `0x49daac`, `glColorPointer(4, GL_FLOAT, 0, buf)` `0x49daba`, `glTexCoordPointer(2, GL_FIXED, 0, buf)` `0x49dacc`, `glEnable(GL_BLEND)` `0x49dadc`, per texture batch `glBindTexture` `0x49db04`, `glColor4f` `0x49dc56`, `glEnableClientState(GL_COLOR_ARRAY)` `0x49dd0a`, **`glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, idx)` `0x49dd1c`** |
+| `Graphics2D::DrawTexture()` | `0x49d554` | `glColor4f` `0x49d63a`, `glBindTexture` `0x49d644`, `glTexCoordPointer(2, GL_FLOAT)` `0x49d652`, `glVertexPointer(2, GL_FLOAT)` `0x49d660`, **`glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)` `0x49d66a`** |
+| `Graphics2D::DrawCircle()` | `0x49d860` | `glVertexPointer(2, GL_FIXED)` `0x49d9e2`, **`glDrawArrays` `0x49d9f0`** |
+| `IGPTexture::paint()` | `0x4842f8` | `glMatrixMode(GL_MODELVIEW)` `0x484504`, `glPushMatrix`, `glTranslatef`, `glScalef`, `glRotatef`, `glEnableClientState` x3 `0x48453a..0x48454a`, `glEnable(GL_TEXTURE_2D)` `0x484552`, `glBindTexture` `0x48455c`, `glVertexPointer(4, GL_FLOAT)` `0x48456a`, `glTexCoordPointer(2, GL_FLOAT)` `0x484578`, `glColorPointer(4, GL_FLOAT)` `0x484586`, **`glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)` `0x484590`**, `glPopMatrix` `0x4845e4` |
+
+`GL_FIXED` client arrays are the Lib2D marker: **only** `Graphics2D::Flush` (`0x49daac`) and
+`Graphics2D::DrawCircle` (`0x49d9e2`) ask for them. Every irrlicht path uses `GL_FLOAT`
+(`glVertexPointer@plt` call sites `0x3fac76`, `0x3fc198`, `0x3fd6f4`, `0x403f8c`, `0x403fbe`,
+`0x439bf8`, `0x439f36`) and so does the IGP texture path. A `GL_FIXED` vertex array is
+therefore unambiguously the 2D pass, and that is what the port keys on.
+
+**What the 2D pass sets and what it leaves alone.** `GLStateIGP::Set()` (`0x482e74`) is the
+IGP's whole 2D state block: `glAlphaFunc` `0x482e7c`, `glEnable/Disable(GL_ALPHA_TEST)`
+`0x482e88`/`0x482e92`, `(GL_BLEND)` `0x482e9e`/`0x482ea8`, `glTexEnvf(GL_TEXTURE_ENV,
+GL_TEXTURE_ENV_MODE)` `0x482ec0`, `(GL_CULL_FACE)` `0x482ecc`/`0x482ed6`, the client arrays
+`0x482ee2..0x482f02`, `(GL_TEXTURE_2D)` `0x482f0e`/`0x482f18`, `glViewport` `0x482f24`. It never
+touches `GL_DEPTH_TEST`, `GL_DEPTH_WRITEMASK`, `GL_SCISSOR_TEST`, `glBlendFunc` or the texture
+unit; `BeginRendering` does not touch `GL_CULL_FACE`, `GL_SCISSOR_TEST`, `GL_DEPTH_WRITEMASK`
+or the texture unit either. Anything the 3D pass of the same frame left enabled still applies
+when the 2D sprites are submitted, and the 2D pass is submitted *after* the 3D one in the same
+scene (`Game::State_MainMenu` `0x383244`, paint mode at `0x3832a8`).
+
+**Why the old probe could not see it.** It logged only inside `my_glOrthox` and inside
+`my_glDrawArrays` *after* an ortho had been seen. If the 2D pass draws without ever reaching
+`glOrthox` -- which is what the log says -- both conditions stay false forever, and the log
+shows nothing at all rather than showing something unexpected. (The other half of the puzzle:
+`Menu3DItemManager::DrawItems2D()` `0x39a344`, which `State_MainMenu` calls first, is an empty
+stub in this build -- it only checks the stack canary and returns -- so the menu's *items* are
+3D and only the sprites/text are 2D.)
+
+**The probe now** (`source/schp_gl.c`, `[ui2d]` lines, replacing `[ui]`):
+
+* the projection is classified at **draw time** from `glGetFloatv(GL_PROJECTION_MATRIX)` (no
+  perspective divide, no z shear, `m[15] == 1`), so it cannot be missed by keying on one entry
+  point, and `glMatrixMode`/`glLoadIdentity`/`glLoadMatrixf`/`glMultMatrixf`/`glOrthox`/
+  `glFrustumf`/`glPushMatrix`/`glPopMatrix` are wrapped to log the transitions
+  (`[ui2d] the projection is orthographic now: glOrthox(0..480, 320..0, -100..1000) in 16.16
+  fixed point`);
+* the first four draws of the engine's 2D pass log one line each **whatever the projection is**
+  -- `[ui2d] draw #1 glDrawElements(mode 0x4, count 96) vertex array type 0x1402 (GL_FIXED: the
+  Lib2D 2D path), projection perspective, fbo 0 -> 2D` -- which is exactly the case the old
+  probe hid;
+* the first two draws while the projection is orthographic log the full state: viewport,
+  bound framebuffer, blend + src/dst, depth test + mask, cull face + mode, scissor test + box,
+  alpha test + func + ref, `GL_TEXTURE_2D` + binding, active and client-active texture unit,
+  texenv mode, the three client arrays with size/type/stride/pointer, the count/mode/type, and
+  both matrices;
+* `glVertexPointer` is wrapped to log each new array shape (`[ui2d] glVertexPointer(size 3,
+  type 0x1402 GL_FIXED, stride 0, ptr ...)`) -- the marker itself;
+* three frame summaries (`[ui2d] frame 700: N draws, M 2D draws, K 2D segments, J 2D draws into
+  a non-zero fbo, ortho projection seen yes/NO`), so "the 2D pass never draws" is a statement
+  the log makes, not an absence to interpret.
+
+The probe arms only on the engine's own 2D pass -- a `glOrthox` call, a `GL_FIXED` client array,
+or an ortho projection that is not clip-space `-1..1` -- because the port's own intro also draws
+with `glOrthof(-1,1,-1,1)` (`source/schp_intro.c:288`) and would otherwise consume the two dumps.
+
+**The framebuffer question.** The engine imports the ten OES FBO entry points and the port
+aliases them to core; the previous log could not say whether the UI rendered into one, because
+nothing logged it. Now `source/schp_gl_oes.c` wraps each of them and logs the first 32 of each:
+
+```
+[fbo] glGenFramebuffersOES(1) -> 1
+[fbo] glBindFramebuffer(target 0x8d40, 1)                      (schp_gl.c, first 32)
+[fbo] glRenderbufferStorageOES(target 0x8d41, fmt 0x81a5, 480x320)
+[fbo] glFramebufferTexture2DOES(target 0x8d40, att 0x8ce0, textarget 0xde1, texture 7, level 0)
+[fbo] glCheckFramebufferStatusOES(target 0x8d40) -> 0x8cd5 (COMPLETE), bound 1
+```
+
+plus the draw probe's `fbo N` on every logged 2D draw and the `2D draws into a non-zero fbo`
+counter in the frame summary. If the UI goes into an off-screen framebuffer, that is now
+readable straight off the log; if it does not, every 2D draw says `fbo 0`.
+
+**The fix, and why it is this one.** The evidence indicts the projection, not the state: the
+engine's own 2D setup never ran in the last build (`glOrthox` never called, `[ui2d]` would have
+said so), so a 2D draw would have been transformed by the 3D camera and landed off screen --
+invisible, with no GL error to show for it, exactly what the player saw. The port therefore
+supplies what `BeginRendering` would have supplied, and only when it is missing:
+
+* **When.** At the first 2D draw of a segment, if the projection is not orthographic. A segment
+  ends at the first 3D draw that follows.
+* **What.** The projection from `0x49de14..0x49de2c`: `glOrthox(0, 480<<16, 320<<16, 0,
+  -100<<16, 1000<<16)`, `glTranslatef(0,320,0)`, `glRotatef(-90,0,0,1)`, and identity in the
+  modelview -- the engine's own constants, in the engine's own 480x320 UI space.
+* **The state the 2D pass needs and does not always set**: `GL_DEPTH_TEST` off (a 2D sprite at
+  z=0 under a perspective 3D projection is behind the menu's own 3D backdrop),
+  `glDepthMask(0)`, `GL_CULL_FACE` off (a quad wound the other way than the 3D meshes is culled
+  outright), `GL_SCISSOR_TEST` off (an old box clips it), `GL_BLEND` on with
+  `SRC_ALPHA`/`ONE_MINUS_SRC_ALPHA`, and texture unit 0 (the 2D path binds `GL_TEXTURE_2D`
+  without ever calling `glActiveTexture`, so a unit left selected by the 3D pass would take the
+  bind).
+* **Restored.** All of those enable states and the texture unit are put back *after* the first 3D
+  draw that follows the segment -- never before it: the driver sets its material state
+  (`setBasicRenderStates`) immediately before it calls `glDrawArrays`/`glDrawElements`, so a
+  restore placed ahead of the draw would undo the very state that draw was given. The matrices
+  are *not* restored: the 3D pass loads its own every frame
+  (`CCommonGLDriver::applyMatricesChanges`).
+* **Gated so it cannot touch the 3D pass**: a segment only starts on a `GL_FIXED` client array
+  or an orthographic projection. No irrlicht path uses either, and the port's intro is excluded
+  by the clip-space test above.
+
+Nothing in this depends on the engine size. The rescue's numbers are the engine's own UI-space
+constants (480x320) and the viewport that scales them is the engine's (`glViewport(0,0,w,h)` at
+`0x49ddfa`/`0x492cf0`, already the full window in the log). The port's viewport/scissor scaling
+is a no-op when `engine_width/height` equals the window (the player's run had 1280x720 for
+both), and it scales the engine's own rectangles when they differ, so 854x480 and 1280x720 take
+the same path.
+
+`SCHP.SetIGPLanguage(I)V`, the one unhandled Java answer left in the log, is now answered
+(`source/schp_jni.c`: logged, value remembered; the port's language still comes from
+`config.ini`).
+
+**What the next run should show.** In the menu, within a few hundred frames:
+
+```
+[ui2d] the engine's 2D pass is drawing: a GL_FIXED client array arrived
+[ui2d] draw #1 glDrawElements(mode 0x4, count N) vertex array type 0x1402 (GL_FIXED: the Lib2D
+        2D path), projection perspective, fbo 0 -> 2D (the port supplied the 2D projection)
+[ui2d] the 2D pass arrived with no ortho projection: installed the engine's own (...)
+[ui2d] 2D draw #1 glDrawElements(...): fbo 0, viewport 0,0 1280x720
+[ui2d]   blend 1 src 0x302 dst 0x303 | depth test 0 mask 0 | cull 0 (mode 0x405) | scissor test 0
+[ui2d] frame 700: ... 2D draws, ... 2D segments, 0 2D draws into a non-zero fbo, ortho seen yes
+```
+
+and the menu visible. Two things to read carefully if it is not:
+
+* `frame 700: 0 draws` or no `[ui2d]` line at all -- the engine's 2D pass is not being submitted
+  in this build at all (then the sprite/text draw is upstream of GL and the next step is the
+  `State_MainMenu` call at `0x3832a8`, not the GL layer);
+* `2D draws into a non-zero fbo` greater than zero -- the UI renders into an off-screen
+  framebuffer that nothing composites, and the `[fbo]` lines name it and say whether it was
+  complete.

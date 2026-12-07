@@ -89,6 +89,12 @@ static int s_w, s_h;
 static char s_err[128];
 static unsigned g_fbo; /* the framebuffer the engine last bound (0 = window) */
 
+/* The 2D (UI) pass is measured per frame (the section at the end of this file
+ * says how and why). The counters live up here because the frame boundary --
+ * the swap -- is above the section that uses them. */
+static unsigned s_frames, s_draws, s_draws_2d, s_2d_segments, s_2d_fbo_nonzero;
+static void ui2d_frame_report(void);
+
 const char *schp_gl_error(void) { return s_err[0] ? s_err : "unknown"; }
 
 void schp_gl_size(int *w, int *h) {
@@ -197,6 +203,7 @@ void schp_gl_swap(void) {
   }
   if (s_dpy && s_surf)
     b_eglSwapBuffers(s_dpy, s_surf);
+  ui2d_frame_report();
   dcr_boost_launch_tick();
 }
 
@@ -283,6 +290,14 @@ static void my_glBindFramebuffer(unsigned target, unsigned fb) {
     }
   }
   g_fbo = fb;
+  {
+    /* Every bind of a framebuffer, with its target: if the UI pass renders into
+     * an off-screen one, this and the draw probe's "fbo N" say so. */
+    static unsigned logged;
+    if (logged++ < 32)
+      debugPrintf("[fbo] glBindFramebuffer(target 0x%x, %u)%s\n", target, fb,
+                  fb ? "" : " -- the window");
+  }
   if (real_bind_fb)
     real_bind_fb(target, fb);
 }
@@ -568,33 +583,190 @@ static void my_glLightfv(unsigned light, unsigned pname, const float *params) {
 }
 
 /* ------------------------------------------------------- the 2D (UI) pass
- * What the port does for the menu/HUD pass is only what it does for the 3D
- * one: its textures exist (the DXT branch above), its viewport and scissor are
- * scaled like the 3D pass's, and GL_COMBINE never reaches Mesa (schp_gl_oes.c).
- * Everything else the 2D pass sets itself, through entry points this file does
- * not wrap: it is a fixed-function 2D blit, an ortho projection plus
- * client-array quads. From work/schp2_disasm.txt:
+ * Where the engine's menu/HUD is submitted, read out of work/schp2_disasm.txt
+ * (names from work/schp2_nm.txt). Every address below is a .text address in
+ * work/apk2/lib/armeabi/libschp.so.
  *
- *   irr::video::CCommonGLDriver::draw2DImage   0x3fb9e0 / 0x3fbb04
- *   Graphics2D::BeginRendering                  0x49ddb0 -> glMatrixMode,
- *        glPushMatrix, glLoadIdentity, glViewport, glOrthox, glTranslatef,
- *        glRotatef, glDisable, glEnable, glEnableClientState, glBlendFunc
- *   Graphics2D::DrawTexture                     0x49d554 -> glEnableClientState,
- *        glColor4f, glBindTexture, glTexCoordPointer, glVertexPointer,
- *        glDrawArrays(GL_TRIANGLE_STRIP)
- *   Graphics2D::Flush                          0x49da58 -> glVertexPointer,
- *        glColorPointer, glTexCoordPointer, glDrawElements
- *   CSprite::PaintFrame / PaintModule          0x3be4a8 / 0x3be92c -> the
- *        sprite quad geometry handed to the driver's 2D draw
+ *   Game::State_MainMenu(int, int)      0x383244. Mode 3 (paint) starts at
+ *       0x3832a8 and calls Menu3DItemManager::DrawItems2D() 0x39a344 -- an
+ *       EMPTY stub in this build (it only checks the stack canary and
+ *       returns) -- then a sprite draw through GApplication and CFont's text
+ *       draw. The menu's own items are 3D (Menu3DItemManager::DrawItems3D
+ *       0x39a36c -> GameObject::MasterDraw3D), which is why the 3D pass is
+ *       the part that works.
  *
- * If the UI still does not appear while the sprites load cleanly, measure
- * instead of guessing: the first two draw calls that follow a 2D ortho are
- * logged with the state the 2D pass is using -- matrices, viewport, blend,
- * texture env, client arrays and bound texture -- once the engine has set them
- * up and is drawing. */
+ * The projection. glOrthox is imported (PLT 0x2cb680) and called from exactly
+ * two places in the whole binary:
+ *
+ *   Graphics2D::BeginRendering  0x49ddb0, glOrthox at 0x49de14:
+ *       glGetIntegerv(GL_VIEWPORT) 0x49ddc4, glMatrixMode(GL_PROJECTION)
+ *       0x49ddca, glPushMatrix 0x49ddce, glMatrixMode(GL_MODELVIEW) 0x49ddd6,
+ *       glPushMatrix 0x49ddda, glMatrixMode(GL_PROJECTION) 0x49dde0,
+ *       glLoadIdentity 0x49dde4, glViewport(0,0,w,h) 0x49ddfa,
+ *       glOrthox(0, 480<<16, 320<<16, 0, -100<<16, 1000<<16) 0x49de14,
+ *       glTranslatef(0, 320, 0) 0x49de1e, glRotatef(-90, 0, 0, 1) 0x49de2c,
+ *       glMatrixMode(GL_MODELVIEW) 0x49de34, glLoadIdentity 0x49de38,
+ *       glDisable(GL_DEPTH_TEST) 0x49de40, glEnable(GL_ALPHA_TEST) 0x49de48,
+ *       glEnableClientState(GL_VERTEX_ARRAY) 0x49de50, glEnable(GL_BLEND)
+ *       0x49de58, glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) 0x49de64.
+ *     The translate and the rotate are post-multiplied onto the PROJECTION
+ *     matrix (the modelview is then loaded with identity): the engine's UI
+ *     space is the iPhone's 320x480 portrait, mapped onto a 480x320 landscape
+ *     screen.
+ *   cIGP::setOrientationOrtho   0x492cc0, glOrthox at 0x492d0a:
+ *       glMatrixMode/glLoadIdentity on both matrices 0x492ccc-0x492cdc,
+ *       glViewport(0,0,w,h) 0x492cf0,
+ *       glOrthox(0, w<<16, h<<16, 0, -100<<16, 1000<<16) 0x492d0a.
+ *
+ * There is no glOrthof import at all -- the engine's 95 gl* imports carry
+ * glOrthox only -- and the only glLoadMatrixf/glMultMatrixf users are
+ * irrlicht's CCommonGLDriver::applyMatricesChanges and ::setupArrays, i.e. the
+ * 3D pass. glFrustumf is called from cIGP::setOrientation (the IGP's own 3D).
+ * So the 2D projection is glOrthox and nothing else, and the previous probe --
+ * which keyed on glOrthox -- could only fire if one of those two functions ran.
+ *
+ * The submission:
+ *   Graphics2D::Flush          0x49da58: glEnableClientState(GL_VERTEX_ARRAY)
+ *       0x49da86, (GL_TEXTURE_COORD_ARRAY) 0x49da8e, glEnable(GL_TEXTURE_2D)
+ *       0x49da96, glVertexPointer(3, GL_FIXED, 0, buf) 0x49daac,
+ *       glColorPointer(4, GL_FLOAT, 0, buf) 0x49daba,
+ *       glTexCoordPointer(2, GL_FIXED, 0, buf) 0x49dacc, glEnable(GL_BLEND)
+ *       0x49dadc, then per texture batch glBindTexture 0x49db04, glColor4f
+ *       0x49dc56, glEnableClientState(GL_COLOR_ARRAY) 0x49dd0a and
+ *       glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, idx) 0x49dd1c.
+ *   Graphics2D::DrawTexture    0x49d554: glEnableClientState, glColor4f
+ *       0x49d63a, glBindTexture 0x49d644, glTexCoordPointer(2, GL_FLOAT)
+ *       0x49d652, glVertexPointer(2, GL_FLOAT) 0x49d660,
+ *       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4) 0x49d66a.
+ *   Graphics2D::DrawCircle     0x49d860: glVertexPointer(2, GL_FIXED) 0x49d9e2,
+ *       glDrawArrays 0x49d9f0.
+ *   IGPTexture::paint          0x4842f8: glMatrixMode(GL_MODELVIEW) 0x484504,
+ *       glPushMatrix, glTranslatef, glScalef, glRotatef, glEnableClientState
+ *       x3 0x48453a-0x48454a, glEnable(GL_TEXTURE_2D) 0x484552, glBindTexture
+ *       0x48455c, glVertexPointer(4, GL_FLOAT) 0x48456a, glTexCoordPointer(2,
+ *       GL_FLOAT) 0x484578, glColorPointer(4, GL_FLOAT) 0x484586,
+ *       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4) 0x484590, glPopMatrix 0x4845e4.
+ *
+ * GL_FIXED client arrays are the Lib2D marker: only Graphics2D::Flush
+ * (0x49daac) and Graphics2D::DrawCircle (0x49d9e2) ask for them. Every
+ * irrlicht path uses GL_FLOAT (glVertexPointer call sites 0x3fac76, 0x3fc198,
+ * 0x3fd6f4, 0x403f8c, 0x403fbe, 0x439bf8, 0x439f36) and the IGP texture path
+ * uses GL_FLOAT too. So a GL_FIXED vertex array is unambiguously the 2D pass.
+ *
+ * What the 2D pass sets, and what it leaves alone. GLStateIGP::Set() 0x482e74
+ * is the IGP's whole 2D state block: glAlphaFunc 0x482e7c, glEnable/Disable
+ * (GL_ALPHA_TEST) 0x482e88/0x482e92, (GL_BLEND) 0x482e9e/0x482ea8,
+ * glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE) 0x482ec0, (GL_CULL_FACE)
+ * 0x482ecc/0x482ed6, the client arrays 0x482ee2-0x482f02, (GL_TEXTURE_2D)
+ * 0x482f0e/0x482f18 and glViewport 0x482f24. It never touches GL_DEPTH_TEST,
+ * GL_DEPTH_WRITEMASK, GL_SCISSOR_TEST, glBlendFunc or the texture unit, and
+ * BeginRendering does not touch GL_CULL_FACE, GL_SCISSOR_TEST, GL_DEPTH_WRITEMASK
+ * or the texture unit either. Whatever the 3D pass of the same frame left
+ * enabled therefore still applies to the 2D pass.
+ *
+ * What the port does with this:
+ *   1. Measure. The probe below reads the projection matrix at draw time
+ *      (glGetFloatv) and classifies it, and it logs the first draws whatever
+ *      the projection is -- keying on one entry point is what let the old
+ *      probe miss the pass entirely.
+ *   2. Rescue. A 2D draw (a GL_FIXED client array, or any draw while the
+ *      projection is orthographic) that arrives with a perspective projection
+ *      means neither BeginRendering nor setOrientationOrtho ran: the sprite
+ *      coordinates are then transformed by the 3D camera and land off screen,
+ *      with no GL error to show for it. For such a segment the port supplies
+ *      the projection BeginRendering would have installed -- its exact
+ *      constants, in the engine's own 480x320 UI space, so nothing here
+ *      depends on engine_width/engine_height -- plus the 2D state the 2D path
+ *      needs but does not set (depth test and mask off, cull off, scissor off,
+ *      blend on with SRC_ALPHA/ONE_MINUS_SRC_ALPHA, texture unit 0). The
+ *      enable states are put back at the first 3D draw that follows; the
+ *      matrices are left alone, because the 3D pass sets its own every frame
+ *      (CCommonGLDriver::applyMatricesChanges). */
+#define GL_FIXED 0x1402
+#define GL_PROJECTION 0x1701
+#define GL_MODELVIEW 0x1700
+#define GL_MATRIX_MODE 0x0BA0
+#define GL_PROJECTION_MATRIX 0x0BA7
+#define GL_MODELVIEW_MATRIX 0x0BA6
+#define GL_VIEWPORT 0x0BA2
+#define GL_DEPTH_TEST 0x0B71
+#define GL_DEPTH_WRITEMASK 0x0B72
+#define GL_CULL_FACE 0x0B44
+#define GL_CULL_FACE_MODE 0x0B45
+#define GL_SCISSOR_TEST 0x0C11
+#define GL_SCISSOR_BOX 0x0C10
+#define GL_BLEND 0x0BE2
+#define GL_BLEND_SRC 0x0BE1
+#define GL_BLEND_DST 0x0BE0
+#define GL_ALPHA_TEST 0x0BC0
+#define GL_ALPHA_TEST_FUNC 0x0BC1
+#define GL_ALPHA_TEST_REF 0x0BC2
+#define GL_TEXTURE_2D 0x0DE1
+#define GL_TEXTURE_BINDING_2D 0x8069
+#define GL_ACTIVE_TEXTURE 0x84E0
+#define GL_CLIENT_ACTIVE_TEXTURE 0x84E1
+#define GL_TEXTURE0 0x84C0
+#define GL_VERTEX_ARRAY 0x8074
+#define GL_COLOR_ARRAY 0x8076
+#define GL_TEXTURE_COORD_ARRAY 0x8078
+#define GL_VERTEX_ARRAY_SIZE 0x807A
+#define GL_VERTEX_ARRAY_TYPE 0x807B
+#define GL_VERTEX_ARRAY_STRIDE 0x807C
+#define GL_COLOR_ARRAY_SIZE 0x8081
+#define GL_COLOR_ARRAY_TYPE 0x8082
+#define GL_COLOR_ARRAY_STRIDE 0x8083
+#define GL_TEXTURE_COORD_ARRAY_SIZE 0x8088
+#define GL_TEXTURE_COORD_ARRAY_TYPE 0x8089
+#define GL_TEXTURE_COORD_ARRAY_STRIDE 0x808A
+#define GL_TEXTURE_ENV 0x2300
+#define GL_TEXTURE_ENV_MODE 0x2200
+#define GL_SRC_ALPHA 0x0302
+#define GL_ONE_MINUS_SRC_ALPHA 0x0303
+
+/* The driver's own entry points. Every one of them is captured in
+ * port_gl_wrap from the pointer the engine's import resolution was handed, so
+ * nothing here can re-enter a wrapper. */
 static void (*real_orthox)(int, int, int, int, int, int);
 static void (*real_drawarrays)(unsigned, int, int);
-static unsigned s_orthox_seen, s_ui_dumps;
+static void (*real_drawelements)(unsigned, int, unsigned, const void *);
+static void (*real_matrixmode)(unsigned);
+static void (*real_loadidentity)(void);
+static void (*real_loadmatrixf)(const float *);
+static void (*real_multmatrixf)(const float *);
+static void (*real_frustumf)(float, float, float, float, float, float);
+static void (*real_pushmatrix)(void);
+static void (*real_popmatrix)(void);
+static void (*real_translatef)(float, float, float);
+static void (*real_rotatef)(float, float, float, float);
+static void (*real_vertexpointer)(int, unsigned, int, const void *);
+static void (*real_texcoordpointer)(int, unsigned, int, const void *);
+static void (*real_colorpointer)(int, unsigned, int, const void *);
+static void (*real_activetexture)(unsigned);
+static void (*real_clientactivetexture)(unsigned);
+static void (*real_depthmask)(unsigned char);
+static void (*real_enable)(unsigned);
+static void (*real_disable)(unsigned);
+static void (*real_blendfunc)(unsigned, unsigned);
+
+/* The projection, classified from the calls that change it. 1 = orthographic,
+ * 0 = not, -1 = needs a glGetFloatv (a glMultMatrixf in projection mode, or
+ * the moment a 2D segment ends). */
+static int s_proj_ortho = -1;
+static unsigned s_matrix_mode;
+
+/* The last client-array shape the engine set: the vertex array's type is the
+ * Lib2D marker (GL_FIXED) the rescue keys on. */
+static int s_va_size = -1, s_va_stride = -1;
+static unsigned s_va_type;
+static const void *s_va_ptr;
+static int s_tc_size = -1, s_tc_stride = -1;
+static unsigned s_tc_type;
+static const void *s_tc_ptr;
+static int s_ca_size = -1, s_ca_stride = -1;
+static unsigned s_ca_type;
+static const void *s_ca_ptr;
+
+static unsigned s_ui_dumps, s_ortho_logged, s_draw_logged;
 
 static void gl_get_ints(unsigned pname, int *out, int n) {
   typedef void (*get_int_fn)(unsigned, int *);
@@ -620,30 +792,85 @@ static void gl_get_mat(unsigned pname, float out[16]) {
     f(pname, out);
 }
 
-static void ui_state_dump(unsigned mode, int first, int count) {
+static float gl_get_float(unsigned pname) {
+  typedef void (*get_float_fn)(unsigned, float *);
+  get_float_fn f = (get_float_fn)dcr_gl_lookup("glGetFloatv");
+  float v = 0.0f;
+  if (f)
+    f(pname, &v);
+  return v;
+}
+
+/* An orthographic projection has no perspective divide and no z shear: the
+ * fourth row is (0, 0, 0, 1) and the third column has no x/y terms. */
+static int proj_is_ortho(const float m[16]) {
+  const float e = 1e-6f;
+  if (!(m[15] > 0.5f))
+    return 0;
+  return (m[3] < e && m[3] > -e) && (m[7] < e && m[7] > -e) && (m[11] < e && m[11] > -e) &&
+         (m[15] - 1.0f < e && m[15] - 1.0f > -e) && (m[2] < e && m[2] > -e) &&
+         (m[6] < e && m[6] > -e);
+}
+
+/* The classification, resolved from the driver when a wrapper could not make
+ * it (glMultMatrixf in projection mode, or after a 2D segment ended). */
+static int proj_ortho_now(void) {
+  if (s_proj_ortho >= 0)
+    return s_proj_ortho;
+  {
+    float m[16];
+    gl_get_mat(GL_PROJECTION_MATRIX, m);
+    s_proj_ortho = proj_is_ortho(m);
+  }
+  return s_proj_ortho;
+}
+
+static void ui2d_dump(const char *fn, unsigned mode, int count, unsigned type) {
   typedef void (*get_tex_env_fn)(unsigned, unsigned, int *);
   get_tex_env_fn get_env = (get_tex_env_fn)dcr_gl_lookup("glGetTexEnviv");
-  int vp[4], env = -1;
-  float proj[16], mv[16];
-  gl_get_ints(0x0BA2 /*GL_VIEWPORT*/, vp, 4);
+  int vp[4], box[4], env = -1;
+  gl_get_ints(GL_VIEWPORT, vp, 4);
+  gl_get_ints(GL_SCISSOR_BOX, box, 4);
   if (get_env)
-    get_env(0x2300 /*GL_TEXTURE_ENV*/, 0x2200 /*GL_TEXTURE_ENV_MODE*/, &env);
-  gl_get_mat(0x0BA7 /*GL_PROJECTION_MATRIX*/, proj);
-  gl_get_mat(0x0BA6 /*GL_MODELVIEW_MATRIX*/, mv);
-  debugPrintf("[ui] draw mode 0x%x first %d count %d, fbo %u: viewport %d,%d %dx%d\n", mode, first,
-              count, g_fbo, vp[0], vp[1], vp[2], vp[3]);
-  debugPrintf("[ui]   blend %d (src 0x%x dst 0x%x), depth test %d, scissor %d, texture2d %d, "
-              "binding %d, texenv mode 0x%x\n",
-              gl_get_int(0x0BE2), gl_get_int(0x0BE1), gl_get_int(0x0BE0), gl_get_int(0x0B71),
-              gl_get_int(0x0C11), gl_get_int(0x0DE1), gl_get_int(0x8069), env);
-  debugPrintf("[ui]   client arrays: vertex %d, texcoord %d, color %d\n", gl_get_int(0x8074),
-              gl_get_int(0x8078), gl_get_int(0x8076));
-  debugPrintf("[ui]   projection row0 %.3f %.3f %.3f %.3f | row3 %.3f %.3f %.3f %.3f\n",
-              (double)proj[0], (double)proj[4], (double)proj[8], (double)proj[12],
-              (double)proj[3], (double)proj[7], (double)proj[11], (double)proj[15]);
-  debugPrintf("[ui]   modelview  row0 %.3f %.3f %.3f %.3f | row3 %.3f %.3f %.3f %.3f\n",
-              (double)mv[0], (double)mv[4], (double)mv[8], (double)mv[12], (double)mv[3],
-              (double)mv[7], (double)mv[11], (double)mv[15]);
+    get_env(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &env);
+  debugPrintf("[ui2d] 2D draw #%u %s(mode 0x%x, count %d%s): fbo %u, viewport %d,%d %dx%d\n",
+              s_draws, fn, mode, count,
+              type ? ", type 0x1403 (GL_UNSIGNED_SHORT)" : "", g_fbo, vp[0], vp[1], vp[2], vp[3]);
+  debugPrintf("[ui2d]   blend %d src 0x%x dst 0x%x | depth test %d mask %d | cull %d (mode 0x%x) | "
+              "scissor test %d box %d,%d %dx%d\n",
+              gl_get_int(GL_BLEND), gl_get_int(GL_BLEND_SRC), gl_get_int(GL_BLEND_DST),
+              gl_get_int(GL_DEPTH_TEST), gl_get_int(GL_DEPTH_WRITEMASK), gl_get_int(GL_CULL_FACE),
+              gl_get_int(GL_CULL_FACE_MODE), gl_get_int(GL_SCISSOR_TEST), box[0], box[1], box[2],
+              box[3]);
+  debugPrintf("[ui2d]   alpha test %d (func 0x%x ref %.2f) | texture2d %d binding %d | active "
+              "texture 0x%x client 0x%x | texenv mode 0x%x\n",
+              gl_get_int(GL_ALPHA_TEST), gl_get_int(GL_ALPHA_TEST_FUNC),
+              (double)gl_get_float(GL_ALPHA_TEST_REF), gl_get_int(GL_TEXTURE_2D),
+              gl_get_int(GL_TEXTURE_BINDING_2D), gl_get_int(GL_ACTIVE_TEXTURE),
+              gl_get_int(GL_CLIENT_ACTIVE_TEXTURE), env);
+  debugPrintf("[ui2d]   client arrays: vertex %d (size %d type 0x%x stride %d ptr %p) | texcoord "
+              "%d (size %d type 0x%x stride %d ptr %p) | color %d (size %d type 0x%x stride %d ptr "
+              "%p)\n",
+              gl_get_int(GL_VERTEX_ARRAY), s_va_size, s_va_type, s_va_stride, s_va_ptr,
+              gl_get_int(GL_TEXTURE_COORD_ARRAY), s_tc_size, s_tc_type, s_tc_stride, s_tc_ptr,
+              gl_get_int(GL_COLOR_ARRAY), s_ca_size, s_ca_type, s_ca_stride, s_ca_ptr);
+  {
+    float proj[16], mv[16];
+    gl_get_mat(GL_PROJECTION_MATRIX, proj);
+    gl_get_mat(GL_MODELVIEW_MATRIX, mv);
+    debugPrintf("[ui2d]   projection %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f | %.4f %.4f %.4f "
+                "%.4f | %.4f %.4f %.4f %.4f\n",
+                (double)proj[0], (double)proj[1], (double)proj[2], (double)proj[3], (double)proj[4],
+                (double)proj[5], (double)proj[6], (double)proj[7], (double)proj[8], (double)proj[9],
+                (double)proj[10], (double)proj[11], (double)proj[12], (double)proj[13],
+                (double)proj[14], (double)proj[15]);
+    debugPrintf("[ui2d]   modelview  %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f | %.4f %.4f %.4f "
+                "%.4f | %.4f %.4f %.4f %.4f\n",
+                (double)mv[0], (double)mv[1], (double)mv[2], (double)mv[3], (double)mv[4],
+                (double)mv[5], (double)mv[6], (double)mv[7], (double)mv[8], (double)mv[9],
+                (double)mv[10], (double)mv[11], (double)mv[12], (double)mv[13], (double)mv[14],
+                (double)mv[15]);
+  }
   /* A query the driver dislikes must not be left pending for the engine's own
    * glGetError checks to trip over. */
   {
@@ -654,21 +881,326 @@ static void ui_state_dump(unsigned mode, int first, int count) {
   }
 }
 
-static void my_glOrthox(int l, int r, int b, int t, int n, int f) {
-  if (!real_orthox) {
-    dcr_gl_lookup("glOrthox");
-    if (!real_orthox)
-      real_orthox = (void (*)(int, int, int, int, int, int))resolve_real("glOrthox", &my_glOrthox);
+/* ------------------------------------------------------- the 2D rescue
+ * One segment = the run of 2D draws between two 3D ones. The enable states the
+ * 2D pass does not set are applied at its start and put back at its end; the
+ * matrices are never restored (the 3D pass loads its own every frame). */
+typedef struct {
+  int on, depth_test, depth_mask, cull, scissor, blend, blend_src, blend_dst, active_tex;
+  int scissor_box[4];
+  int perspective; /* the 2D pass arrived with a perspective projection */
+} twod_ctx;
+static twod_ctx s_2d;
+
+static void twod_enter(void) {
+  twod_ctx *c = &s_2d;
+  memset(c, 0, sizeof *c);
+  c->on = 1;
+  c->perspective = !proj_ortho_now();
+  c->depth_test = gl_get_int(GL_DEPTH_TEST);
+  c->depth_mask = gl_get_int(GL_DEPTH_WRITEMASK);
+  c->cull = gl_get_int(GL_CULL_FACE);
+  c->scissor = gl_get_int(GL_SCISSOR_TEST);
+  gl_get_ints(GL_SCISSOR_BOX, c->scissor_box, 4);
+  c->blend = gl_get_int(GL_BLEND);
+  c->blend_src = gl_get_int(GL_BLEND_SRC);
+  c->blend_dst = gl_get_int(GL_BLEND_DST);
+  c->active_tex = gl_get_int(GL_ACTIVE_TEXTURE);
+
+  if (real_disable)
+    real_disable(GL_DEPTH_TEST);
+  if (real_depthmask)
+    real_depthmask(0);
+  if (real_disable)
+    real_disable(GL_CULL_FACE);
+  if (real_disable)
+    real_disable(GL_SCISSOR_TEST);
+  if (real_enable)
+    real_enable(GL_BLEND);
+  if (real_blendfunc)
+    real_blendfunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  if (real_activetexture)
+    real_activetexture(GL_TEXTURE0);
+  if (real_clientactivetexture)
+    real_clientactivetexture(GL_TEXTURE0);
+
+  /* The projection BeginRendering would have installed, when it is missing:
+   * ortho 0..480 x 0..320 with y down, z -100..1000, then the engine's own
+   * translate/rotate onto the 320x480 portrait UI space. Those are the
+   * engine's constants (0x49de14-0x49de2c), not the engine size. */
+  {
+    const int mode = gl_get_int(GL_MATRIX_MODE);
+    if (c->perspective && real_matrixmode && real_orthox) {
+      real_matrixmode(GL_PROJECTION);
+      if (real_loadidentity)
+        real_loadidentity();
+      real_orthox(0, 480 * 65536, 320 * 65536, 0, -100 * 65536, 1000 * 65536);
+      if (real_translatef)
+        real_translatef(0.0f, 320.0f, 0.0f);
+      if (real_rotatef)
+        real_rotatef(-90.0f, 0.0f, 0.0f, 1.0f);
+      real_matrixmode(GL_MODELVIEW);
+      if (real_loadidentity)
+        real_loadidentity();
+      s_proj_ortho = 1;
+      debugPrintf("[ui2d] the 2D pass arrived with no ortho projection: installed the engine's own "
+                  "(ortho 0..480 x 0..320, -100..1000, translate y+320, rotate -90 about z)\n");
+    }
+    if (real_matrixmode)
+      real_matrixmode(mode >= 0 ? (unsigned)mode : GL_MODELVIEW);
   }
+  s_2d_segments++;
+}
+
+static void twod_leave(void) {
+  twod_ctx *c = &s_2d;
+  if (!c->on)
+    return;
+  c->on = 0;
+  if (real_enable && real_disable) {
+    if (c->depth_test)
+      real_enable(GL_DEPTH_TEST);
+    else
+      real_disable(GL_DEPTH_TEST);
+    if (c->cull)
+      real_enable(GL_CULL_FACE);
+    else
+      real_disable(GL_CULL_FACE);
+    if (c->scissor) {
+      if (real_scissor)
+        real_scissor(c->scissor_box[0], c->scissor_box[1], c->scissor_box[2], c->scissor_box[3]);
+      real_enable(GL_SCISSOR_TEST);
+    } else {
+      real_disable(GL_SCISSOR_TEST);
+    }
+    if (c->blend)
+      real_enable(GL_BLEND);
+    else
+      real_disable(GL_BLEND);
+  }
+  if (real_depthmask)
+    real_depthmask(c->depth_mask ? 1 : 0);
+  if (real_blendfunc)
+    real_blendfunc((unsigned)c->blend_src, (unsigned)c->blend_dst);
+  if (real_activetexture && c->active_tex >= 0)
+    real_activetexture((unsigned)c->active_tex);
+  /* The driver's matrix is whatever the engine last set; let the next draw
+   * read it again instead of trusting a classification we just invalidated. */
+  s_proj_ortho = -1;
+}
+
+/* A draw is 2D when its vertex array is the Lib2D one (GL_FIXED) or when the
+ * projection is orthographic -- but only once the engine's own 2D pass has
+ * been seen. The port's intro also draws with an ortho projection (its own
+ * glOrthof(-1,1,-1,1) at schp_intro.c:288) and must not be mistaken for the
+ * engine's 2D pass, so the probe arms on one of the three things only the
+ * engine's 2D pass produces: a glOrthox call, a GL_FIXED client array, or an
+ * ortho projection that is not the intro's clip-space (-1..1) one. */
+static int s_armed;
+
+static int intro_clipspace_ortho(void) {
+  float m[16];
+  gl_get_mat(GL_PROJECTION_MATRIX, m);
+  if (!proj_is_ortho(m))
+    return 0;
+  return m[0] > 0.9f && m[0] < 1.1f && m[5] > 0.9f && m[5] < 1.1f;
+}
+
+static int draw_is_2d(void) {
+  if (!s_armed) {
+    if (s_va_type == GL_FIXED) {
+      s_armed = 1;
+      debugPrintf("[ui2d] the engine's 2D pass is drawing: a GL_FIXED client array arrived\n");
+    } else if (proj_ortho_now() && !intro_clipspace_ortho()) {
+      s_armed = 1;
+      debugPrintf("[ui2d] the engine's 2D pass is drawing: an ortho projection arrived\n");
+    } else {
+      return 0;
+    }
+  }
+  if (s_va_type == GL_FIXED)
+    return 1;
+  return proj_ortho_now();
+}
+
+/* One line per draw for the first few, whatever the projection: this is what
+ * makes the probe unable to miss a 2D pass that is drawing with the wrong
+ * projection. */
+static void ui2d_note(const char *fn, unsigned mode, int count, unsigned type) {
+  const int ortho = proj_ortho_now();
+  const int two_d = s_armed && ((s_va_type == GL_FIXED) || ortho);
+  if (!s_armed)
+    return;
+  s_draws++;
+  if (two_d) {
+    s_draws_2d++;
+    if (g_fbo)
+      s_2d_fbo_nonzero++;
+  }
+  if (s_draw_logged < 4) {
+    s_draw_logged++;
+    debugPrintf("[ui2d] draw #%u %s(mode 0x%x, count %d) vertex array type 0x%x%s, projection %s, "
+                "fbo %u -> %s%s\n",
+                s_draws, fn, mode, count, s_va_type,
+                s_va_type == GL_FIXED ? " (GL_FIXED: the Lib2D 2D path)" : "",
+                s_2d.on && s_2d.perspective ? "perspective, RESCUED" : (ortho ? "ortho" : "perspective"),
+                g_fbo, two_d ? "2D" : "3D",
+                s_2d.on && s_2d.perspective ? " (the port supplied the 2D projection)" : "");
+  }
+  if (ortho && s_ui_dumps < 2) {
+    s_ui_dumps++;
+    ui2d_dump(fn, mode, count, type);
+  }
+}
+
+/* Three reports and then silence: they say whether the 2D pass draws at all,
+ * which is the one thing the previous probe could not answer. */
+static void ui2d_frame_report(void) {
+  s_frames++;
+  /* The intro is ~490 frames of this counter, so these three land well inside
+   * the menu: in-game frames ~210, ~510 and ~910. */
+  if (s_frames != 700 && s_frames != 1000 && s_frames != 1400)
+    return;
+  debugPrintf("[ui2d] frame %u: %u draws, %u 2D draws, %u 2D segments, %u 2D draws into a "
+              "non-zero fbo, ortho projection seen %s\n",
+              s_frames, s_draws, s_draws_2d, s_2d_segments, s_2d_fbo_nonzero,
+              s_ortho_logged ? "yes" : "NO");
+}
+
+/* The projection entry points. They are wrapped for the trace and for the
+ * classification the rescue needs; each forwards to the driver unchanged. */
+static void my_glMatrixMode(unsigned mode) {
+  s_matrix_mode = mode;
+  if (real_matrixmode)
+    real_matrixmode(mode);
+  {
+    static unsigned logged;
+    if (mode == GL_PROJECTION && logged++ < 6)
+      debugPrintf("[ui2d] glMatrixMode(GL_PROJECTION)\n");
+  }
+}
+
+static void my_glLoadIdentity(void) {
+  if (real_loadidentity)
+    real_loadidentity();
+  if (s_matrix_mode == GL_PROJECTION) {
+    /* An identity projection is not a usable 2D one; treat it as "not ortho"
+     * so a following glOrthox/glLoadMatrixf decides. */
+    s_proj_ortho = 0;
+    {
+      static unsigned logged;
+      if (logged++ < 6)
+        debugPrintf("[ui2d] glLoadIdentity() on the projection matrix\n");
+    }
+  }
+}
+
+static void my_glLoadMatrixf(const float *m) {
+  if (real_loadmatrixf)
+    real_loadmatrixf(m);
+  if (s_matrix_mode == GL_PROJECTION && m) {
+    const int ortho = proj_is_ortho(m);
+    if (ortho && s_proj_ortho != 1 && s_ortho_logged < 8) {
+      s_ortho_logged++;
+      debugPrintf("[ui2d] the projection is orthographic now: glLoadMatrixf [%.3f %.3f %.3f %.3f "
+                  "...]\n",
+                  (double)m[0], (double)m[5], (double)m[10], (double)m[15]);
+    }
+    s_proj_ortho = ortho;
+  }
+}
+
+static void my_glMultMatrixf(const float *m) {
+  if (real_multmatrixf)
+    real_multmatrixf(m);
+  if (s_matrix_mode == GL_PROJECTION) {
+    static unsigned logged;
+    if (logged++ < 4)
+      debugPrintf("[ui2d] glMultMatrixf() on the projection matrix\n");
+    s_proj_ortho = -1; /* needs the driver's answer at the next draw */
+  }
+}
+
+static void my_glFrustumf(float l, float r, float b, float t, float n, float f) {
+  if (real_frustumf)
+    real_frustumf(l, r, b, t, n, f);
+  {
+    static unsigned logged;
+    if (logged++ < 3)
+      debugPrintf("[ui2d] glFrustumf(%.3f, %.3f, %.3f, %.3f, %.3f, %.3f): a perspective "
+                  "projection (the 3D pass)\n",
+                  (double)l, (double)r, (double)b, (double)t, (double)n, (double)f);
+  }
+  if (s_matrix_mode == GL_PROJECTION)
+    s_proj_ortho = 0;
+}
+
+static void my_glPushMatrix(void) {
+  if (real_pushmatrix)
+    real_pushmatrix();
+}
+
+static void my_glPopMatrix(void) {
+  if (real_popmatrix)
+    real_popmatrix();
+  /* A pop can restore any projection; do not guess. */
+  if (s_matrix_mode == GL_PROJECTION)
+    s_proj_ortho = -1;
+}
+
+static void my_glOrthox(int l, int r, int b, int t, int n, int f) {
   if (real_orthox)
     real_orthox(l, r, b, t, n, f);
   {
     static unsigned logged;
-    if (logged++ < 3)
-      debugPrintf("[gl] glOrthox(%d, %d, %d, %d, %d, %d) -- a 2D pass\n", l, r, b, t, n, f);
+    if (logged++ < 4)
+      debugPrintf("[ui2d] glOrthox(%d, %d, %d, %d, %d, %d) = (%.1f, %.1f, %.1f, %.1f, %.1f, %.1f): "
+                  "a 2D projection\n",
+                  l, r, b, t, n, f, (double)l / 65536.0, (double)r / 65536.0, (double)b / 65536.0,
+                  (double)t / 65536.0, (double)n / 65536.0, (double)f / 65536.0);
   }
-  if (s_orthox_seen < 4)
-    s_orthox_seen++;
+  if (s_matrix_mode == GL_PROJECTION) {
+    s_proj_ortho = 1;
+    if (s_ortho_logged++ == 0)
+      debugPrintf("[ui2d] the projection is orthographic now: glOrthox(0..%d, %d..0, %d..%d) in "
+                  "16.16 fixed point\n",
+                  r, b, n, f);
+  }
+}
+
+/* The client arrays: recorded so the probe can print them and so the rescue can
+ * tell the Lib2D 2D path (GL_FIXED) from every 3D one (GL_FLOAT). */
+static void my_glVertexPointer(int size, unsigned type, int stride, const void *ptr) {
+  if (size != s_va_size || type != s_va_type || stride != s_va_stride) {
+    static unsigned logged;
+    if (logged++ < 6)
+      debugPrintf("[ui2d] glVertexPointer(size %d, type 0x%x%s, stride %d, ptr %p)\n", size, type,
+                  type == GL_FIXED ? " GL_FIXED" : "", stride, ptr);
+  }
+  s_va_size = size;
+  s_va_type = type;
+  s_va_stride = stride;
+  s_va_ptr = ptr;
+  if (real_vertexpointer)
+    real_vertexpointer(size, type, stride, ptr);
+}
+
+static void my_glTexCoordPointer(int size, unsigned type, int stride, const void *ptr) {
+  s_tc_size = size;
+  s_tc_type = type;
+  s_tc_stride = stride;
+  s_tc_ptr = ptr;
+  if (real_texcoordpointer)
+    real_texcoordpointer(size, type, stride, ptr);
+}
+
+static void my_glColorPointer(int size, unsigned type, int stride, const void *ptr) {
+  s_ca_size = size;
+  s_ca_type = type;
+  s_ca_stride = stride;
+  s_ca_ptr = ptr;
+  if (real_colorpointer)
+    real_colorpointer(size, type, stride, ptr);
 }
 
 static void my_glDrawArrays(unsigned mode, int first, int count) {
@@ -677,14 +1209,38 @@ static void my_glDrawArrays(unsigned mode, int first, int count) {
     if (!real_drawarrays)
       real_drawarrays = (void (*)(unsigned, int, int))resolve_real("glDrawArrays", &my_glDrawArrays);
   }
-  if (real_drawarrays)
-    real_drawarrays(mode, first, count);
-  /* Two dumps, and only after a 2D ortho has been set up: one look at what the
-   * UI pass actually draws with, then silence. */
-  if (s_orthox_seen && s_ui_dumps < 2) {
-    s_ui_dumps++;
-    ui_state_dump(mode, first, count);
+  if (!real_drawarrays)
+    return;
+  const int two_d = draw_is_2d();
+  const int was_on = s_2d.on;
+  if (two_d && !s_2d.on)
+    twod_enter();
+  real_drawarrays(mode, first, count);
+  ui2d_note("glDrawArrays", mode, count, 0);
+  /* The segment ends *after* the 3D draw, never before it: the driver sets its
+   * material state immediately before calling here (setBasicRenderStates), and
+   * restoring over that would undo the state this very draw was given. */
+  if (!two_d && was_on)
+    twod_leave();
+}
+
+static void my_glDrawElements(unsigned mode, int count, unsigned type, const void *indices) {
+  if (!real_drawelements) {
+    dcr_gl_lookup("glDrawElements");
+    if (!real_drawelements)
+      real_drawelements = (void (*)(unsigned, int, unsigned, const void *))resolve_real(
+          "glDrawElements", &my_glDrawElements);
   }
+  if (!real_drawelements)
+    return;
+  const int two_d = draw_is_2d();
+  const int was_on = s_2d.on;
+  if (two_d && !s_2d.on)
+    twod_enter();
+  real_drawelements(mode, count, type, indices);
+  ui2d_note("glDrawElements", mode, count, type);
+  if (!two_d && was_on)
+    twod_leave();
 }
 
 uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
@@ -733,6 +1289,106 @@ uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
     if (!real_drawarrays && real)
       real_drawarrays = (void (*)(unsigned, int, int))real;
     return real_drawarrays ? (uintptr_t)&my_glDrawArrays : 0;
+  }
+  if (!strcmp(name, "glDrawElements")) {
+    if (!real_drawelements && real)
+      real_drawelements = (void (*)(unsigned, int, unsigned, const void *))real;
+    return real_drawelements ? (uintptr_t)&my_glDrawElements : 0;
+  }
+  /* The projection and client-array entry points the 2D pass uses. Each one is
+   * captured here and forwarded unchanged; they exist for the trace and for the
+   * classification the rescue needs. */
+  if (!strcmp(name, "glMatrixMode")) {
+    if (!real_matrixmode && real)
+      real_matrixmode = (void (*)(unsigned))real;
+    return real_matrixmode ? (uintptr_t)&my_glMatrixMode : 0;
+  }
+  if (!strcmp(name, "glLoadIdentity")) {
+    if (!real_loadidentity && real)
+      real_loadidentity = (void (*)(void))real;
+    return real_loadidentity ? (uintptr_t)&my_glLoadIdentity : 0;
+  }
+  if (!strcmp(name, "glLoadMatrixf")) {
+    if (!real_loadmatrixf && real)
+      real_loadmatrixf = (void (*)(const float *))real;
+    return real_loadmatrixf ? (uintptr_t)&my_glLoadMatrixf : 0;
+  }
+  if (!strcmp(name, "glMultMatrixf")) {
+    if (!real_multmatrixf && real)
+      real_multmatrixf = (void (*)(const float *))real;
+    return real_multmatrixf ? (uintptr_t)&my_glMultMatrixf : 0;
+  }
+  if (!strcmp(name, "glFrustumf")) {
+    if (!real_frustumf && real)
+      real_frustumf = (void (*)(float, float, float, float, float, float))real;
+    return real_frustumf ? (uintptr_t)&my_glFrustumf : 0;
+  }
+  if (!strcmp(name, "glPushMatrix")) {
+    if (!real_pushmatrix && real)
+      real_pushmatrix = (void (*)(void))real;
+    return real_pushmatrix ? (uintptr_t)&my_glPushMatrix : 0;
+  }
+  if (!strcmp(name, "glPopMatrix")) {
+    if (!real_popmatrix && real)
+      real_popmatrix = (void (*)(void))real;
+    return real_popmatrix ? (uintptr_t)&my_glPopMatrix : 0;
+  }
+  if (!strcmp(name, "glVertexPointer")) {
+    if (!real_vertexpointer && real)
+      real_vertexpointer = (void (*)(int, unsigned, int, const void *))real;
+    return real_vertexpointer ? (uintptr_t)&my_glVertexPointer : 0;
+  }
+  if (!strcmp(name, "glTexCoordPointer")) {
+    if (!real_texcoordpointer && real)
+      real_texcoordpointer = (void (*)(int, unsigned, int, const void *))real;
+    return real_texcoordpointer ? (uintptr_t)&my_glTexCoordPointer : 0;
+  }
+  if (!strcmp(name, "glColorPointer")) {
+    if (!real_colorpointer && real)
+      real_colorpointer = (void (*)(int, unsigned, int, const void *))real;
+    return real_colorpointer ? (uintptr_t)&my_glColorPointer : 0;
+  }
+  /* The state the rescue sets, kept here so it can forward the driver's own
+   * pointer rather than looking one up (which would answer a wrapper). */
+  if (!strcmp(name, "glTranslatef")) {
+    if (!real_translatef && real)
+      real_translatef = (void (*)(float, float, float))real;
+    return 0; /* not wrapped: only the rescue calls it, through real_translatef */
+  }
+  if (!strcmp(name, "glRotatef")) {
+    if (!real_rotatef && real)
+      real_rotatef = (void (*)(float, float, float, float))real;
+    return 0;
+  }
+  if (!strcmp(name, "glDepthMask")) {
+    if (!real_depthmask && real)
+      real_depthmask = (void (*)(unsigned char))real;
+    return 0;
+  }
+  if (!strcmp(name, "glEnable")) {
+    if (!real_enable && real)
+      real_enable = (void (*)(unsigned))real;
+    return 0;
+  }
+  if (!strcmp(name, "glDisable")) {
+    if (!real_disable && real)
+      real_disable = (void (*)(unsigned))real;
+    return 0;
+  }
+  if (!strcmp(name, "glBlendFunc")) {
+    if (!real_blendfunc && real)
+      real_blendfunc = (void (*)(unsigned, unsigned))real;
+    return 0;
+  }
+  if (!strcmp(name, "glActiveTexture")) {
+    if (!real_activetexture && real)
+      real_activetexture = (void (*)(unsigned))real;
+    return 0;
+  }
+  if (!strcmp(name, "glClientActiveTexture")) {
+    if (!real_clientactivetexture && real)
+      real_clientactivetexture = (void (*)(unsigned))real;
+    return 0;
   }
   return schp_gl_wrap_es1(name, real);
 }
