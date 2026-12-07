@@ -225,6 +225,13 @@ static void *resolve_real(const char *name, void *self) {
   return p == (uintptr_t)self ? NULL : (void *)p;
 }
 
+/* The spaces this engine lays its UI out in, independent of the surface it
+ * renders to. 960x540 is the loading/store screen, 854x480 the phone's, and
+ * 480x320 lib2D's fixed-point space (Graphics2D::BeginRendering). */
+static int schp_gl_is_design_space(int w, int h) {
+  return (w == 960 && h == 540) || (w == 854 && h == 480) || (w == 480 && h == 320);
+}
+
 static void my_glViewport(int x, int y, int w, int h) {
   if (!real_viewport) {
     dcr_gl_lookup("glViewport");
@@ -234,16 +241,35 @@ static void my_glViewport(int x, int y, int w, int h) {
   if (!real_viewport)
     return;
   const int ox = x, oy = y, ow = w, oh = h;
-  /* Only a rectangle inside the engine's own screen is scaled: a pass that
-   * already asks for the window (or an odd larger rect) is left alone. */
-  if (g_fbo == 0 && s_w > 0 && s_h > 0 && g_schp_cfg.engine_w > 0 &&
-      g_schp_cfg.engine_h > 0 && w <= g_schp_cfg.engine_w && h <= g_schp_cfg.engine_h) {
-    const double sx = (double)s_w / (double)g_schp_cfg.engine_w;
-    const double sy = (double)s_h / (double)g_schp_cfg.engine_h;
-    x = (int)(x * sx + 0.5);
-    y = (int)(y * sy + 0.5);
-    w = (int)(w * sx + 0.5);
-    h = (int)(h * sy + 0.5);
+  /* Two rules, in this order:
+   *
+   *   1. A pass drawn in one of the engine's design spaces (960x540 for the
+   *      loading/store UI, 854x480 for the phone, 480x320 for lib2D) is
+   *      stretched to the window. Without this, the loading screen came out as
+   *      a 960x540 rectangle in the top-left corner of a 1280x720 frame: the
+   *      engine had set the viewport to its design size and drawn inside it.
+   *   2. A pass in engine-space pixels is scaled by window/engine, which is
+   *      1.0 when the engine was told the window size (the normal case).
+   *
+   * Anything else -- a pass that already asks for the window -- is left alone,
+   * and render targets are never touched. */
+  if (g_fbo == 0 && s_w > 0 && s_h > 0 && w > 0 && h > 0 && !(w == s_w && h == s_h)) {
+    if (schp_gl_is_design_space(w, h)) {
+      const double sx = (double)s_w / (double)w;
+      const double sy = (double)s_h / (double)h;
+      x = (int)(x * sx + 0.5);
+      y = (int)(y * sy + 0.5);
+      w = s_w;
+      h = s_h;
+    } else if (g_schp_cfg.engine_w > 0 && g_schp_cfg.engine_h > 0 &&
+               w <= g_schp_cfg.engine_w && h <= g_schp_cfg.engine_h) {
+      const double sx = (double)s_w / (double)g_schp_cfg.engine_w;
+      const double sy = (double)s_h / (double)g_schp_cfg.engine_h;
+      x = (int)(x * sx + 0.5);
+      y = (int)(y * sy + 0.5);
+      w = (int)(w * sx + 0.5);
+      h = (int)(h * sy + 0.5);
+    }
   }
   {
     static unsigned seen;
@@ -264,14 +290,23 @@ static void my_glScissor(int x, int y, int w, int h) {
   }
   if (!real_scissor)
     return;
-  if (g_fbo == 0 && s_w > 0 && s_h > 0 && g_schp_cfg.engine_w > 0 &&
-      g_schp_cfg.engine_h > 0 && w <= g_schp_cfg.engine_w && h <= g_schp_cfg.engine_h) {
-    const double sx = (double)s_w / (double)g_schp_cfg.engine_w;
-    const double sy = (double)s_h / (double)g_schp_cfg.engine_h;
-    x = (int)(x * sx + 0.5);
-    y = (int)(y * sy + 0.5);
-    w = (int)(w * sx + 0.5);
-    h = (int)(h * sy + 0.5);
+  if (g_fbo == 0 && s_w > 0 && s_h > 0 && w > 0 && h > 0) {
+    if (schp_gl_is_design_space(w, h) && !(w == s_w && h == s_h)) {
+      const double sx = (double)s_w / (double)w;
+      const double sy = (double)s_h / (double)h;
+      x = (int)(x * sx + 0.5);
+      y = (int)(y * sy + 0.5);
+      w = (int)(w * sx + 0.5);
+      h = (int)(h * sy + 0.5);
+    } else if (g_schp_cfg.engine_w > 0 && g_schp_cfg.engine_h > 0 &&
+               w <= g_schp_cfg.engine_w && h <= g_schp_cfg.engine_h) {
+      const double sx = (double)s_w / (double)g_schp_cfg.engine_w;
+      const double sy = (double)s_h / (double)g_schp_cfg.engine_h;
+      x = (int)(x * sx + 0.5);
+      y = (int)(y * sy + 0.5);
+      w = (int)(w * sx + 0.5);
+      h = (int)(h * sy + 0.5);
+    }
   }
   real_scissor(x, y, w, h);
 }
