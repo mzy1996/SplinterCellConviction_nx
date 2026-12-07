@@ -164,4 +164,11 @@ void schp_jni_log_missing(void);
 /* schp_main.c: called by the JNI handlers when the game's Quit is chosen. */
 void schp_request_exit(void);
 
+/* schp_ui2d.c: measure the engine's 2D (menu/HUD) pass inside the guest --
+ * which state and mode run, whether Graphics2D (the IGP store renderer) is
+ * entered at all, whether CFont's text reaches the driver, and whether the
+ * driver's own beginScene2D/endScene2D bracket runs. Called from port_load
+ * during the module's writable phase, before so_finalize. */
+void schp_ui2d_hooks(so_module *mod);
+
 #endif /* SCHP_H */

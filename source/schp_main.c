@@ -191,6 +191,10 @@ int port_load(const char *apk) {
     debugPrintf("[schp] WARNING: %d unresolved imports (see the lines above)\n", missing);
   so_fix_kuser_helpers(&g_schp_mod);
   so_map_writable(&g_schp_mod);
+  /* The writable phase is also the hook phase: the 2D (menu/HUD) probes take
+   * vtable slots in the module's own .data.rel.ro and replace one dead stub,
+   * and so_finalize then seals the pages around them. */
+  schp_ui2d_hooks(&g_schp_mod);
   so_finalize(&g_schp_mod);
 
   unsigned long size = (unsigned long)rt_file_size(path);

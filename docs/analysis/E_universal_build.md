@@ -541,6 +541,11 @@ irrlicht's `CCommonGLDriver::applyMatricesChanges` and `::setupArrays` -- the 3D
 `glFrustumf` is called from `cIGP::setOrientation` (the IGP's own 3D). So the 2D projection is
 `glOrthox` and nothing else.
 
+> **Corrected in 6.5:** that is true of `Graphics2D`/`cIGP` only. The *game's* menus and HUD are
+> not drawn by either of those two functions; their projection is installed by
+> `CCommonGLDriver::beginScene2D` through `setTransform`/`glLoadMatrixf`. A run without
+> `glOrthox` is the normal state of the main menu, so 6.3/6.4's probe could not have fired.
+
 The submission:
 
 | function | address | call |
@@ -677,3 +682,206 @@ and the menu visible. Two things to read carefully if it is not:
 * `2D draws into a non-zero fbo` greater than zero -- the UI renders into an off-screen
   framebuffer that nothing composites, and the `[fbo]` lines name it and say whether it was
   complete.
+
+### 6.5 The 2D pass measured inside the engine: there are *two* 2D renderers, and the one 6.4 measured is dead code
+
+Everything in 6.4 is correct about *what Graphics2D does*, but it drew one conclusion too many.
+`glOrthox` is called from exactly two places (`Graphics2D::BeginRendering` `0x49de14` and
+`cIGP::setOrientationOrtho` `0x492d0a`, both re-checked in the disassembly) -- however
+**neither of those is the game's UI.** The engine has two unrelated 2D renderers, and only one
+of them is the menus/HUD:
+
+| | renderer | who uses it | 2D projection comes from |
+|---|---|---|---|
+| 1 | `Graphics2D` (lib2D, 480x320 fixed-point) | `cIGP` only -- the Gameloft store/"IGP" overlay behind `Game::State_IGP` | `glOrthox` (`BeginRendering`) |
+| 2 | irrlicht's video driver 2D mode | the game's menus and HUD | `setTransform` + `glLoadMatrixf` (inside `beginScene2D`) |
+
+So "`glOrthox` never ran" says nothing about the menus: in the main menu it is *expected*.
+That is why the `[ui2d]` probe in 6.4 never printed -- not because it was keyed badly, but
+because the 2D pass it was waiting for (`GL_FIXED` client arrays, `glOrthox`) cannot happen
+while the IGP is closed.
+
+#### 6.5.1 The call graph of the 2D path
+
+Every 2D entry point is **vtable-only** in this build: a full `.text` scan of
+`work/schp2_disasm.txt` finds no `bl`/`blx` to `Graphics2D::BeginRendering` (`0x49ddb0`),
+`EndRendering` (`0x49dd8c`), `Flush` (`0x49da58`), `DrawTexture` (`0x49d554`),
+`CCommonGLDriver::beginScene2D` (`0x3f9f44`) or `endScene2D` (`0x3fa184`). Their addresses
+appear in `.data.rel.ro` only, in the vtables below.
+
+`_ZTV10Graphics2D` = `0x523d20`, so the object's vptr is its address point `0x523d28`
+(`_ZTV` + 8: two words of RTTI header, then the virtual functions; identical for every class
+here):
+
+| slot | address | function | notes |
+|---|---|---|---|
+| `[0]` | `0x523d28` | `Graphics2D::BeginRendering` `0x49ddb0` | the only `glOrthox` caller of the pair (`0x49de14`) |
+| `[1]` | `0x523d2c` | `Graphics2D::EndRendering` `0x49dd8c` | |
+| `[2]` | `0x523d30` | `Graphics2D::Flush` `0x49da58` | `glDrawElements`, `GL_FIXED` arrays, `0x49dd1c` |
+| `[3]` | `0x523d34` | `Graphics2D::paintModule` `0x49d41c` | what `ASpriteIGP` calls |
+
+* **The only instance is made in `cIGP::cIGP`** (`bl Graphics2D::Graphics2D` at `0x495d5a`,
+  the C1/C2 pair at `0x495e02`), destroyed in `cIGP::release` (`0x49573e`), and the only code
+  that touches it is `cIGP::paint` (`Graphics2D::ClearScreen` at `0x495896/0x495900/0x495908`)
+  and `cIGP::state_alloc` (`ASpriteIGP::setGraphics(GraphicsXD*)` x5, `0x494dd2..0x494fe0`).
+  `cIGP` is the store overlay; `Game::State_IGP` `0x3807b4` is its state.
+* **`Graphics2D::DrawTexture` `0x49d554` appears nowhere at all** -- not in a vtable slot
+  (`0x49d555` is not a word in any section) and not in a call. It is dead code in this build.
+  The `glDrawArrays(GL_TRIANGLE_STRIP,0,4)` 2D path that 6.4 documented therefore cannot run.
+
+The menu's own path, on the other hand, is irrlicht's, and it is reached like this:
+
+```
+Game::paint                                    0x2ce354
+  StateMachine::UpdateState(this, state, 4)    0x37c8f0     <- the 3D pass
+    vtable[0] of Game = Game::DispatchState    0x507160 -> 0x2ced2c
+      state & 0x1f -> jump table (24 states)
+        Game::State_MainMenu(this, state, 4)   0x383244
+          +0x53c  Menu3DItemManager::DrawItems3D   0x39a36c
+                  MenuWorld::Draw                  0x39d4f8
+  <driver>->beginScene()  (virtual)
+  StateMachine::UpdateState(this, state, 3)    0x37c8f0     <- the 2D pass
+    Game::DispatchState(state, 3)
+      CScreenEffect::Draw                      0x391a84
+      Game::State_MainMenu(this, state, 3)     0x383244
+        +0x64   Menu3DItemManager::DrawItems2D 0x39a344   *** EMPTY STUB ***
+        +0x108  sprite draw via GApplication   0x383302..0x383332
+        +0x1d4  CSprite::PaintFrame            0x38343c (slot +52)
+        +0x748  CFont::DrawPage                0x38398c
+        +0x7be  CFont::DrawPage                0x383a02
+                  -> CFont's vtable +0x58 = CFont::DrawString 0x3baa5c
+                     (_ZTV5CFont 0x50be98, slot 0x50bef8)
+  <driver>->endScene()    (virtual)
+```
+
+The menu's sprite and text draws both end in `irr::video::CCommonGLDriver::draw2DImage`
+(`0x3fb9e0`, slot `0x51ae08` in the live `COpenGLESDriver` vtable / `0x50e740` in
+`CCommonGLDriver`'s) -> `drawQuads` (`0x3fb884`) -> `drawVertexPrimitiveList` (`0x3fb3d0`) ->
+`setRenderStates2DMode` (`0x3fc750`), which switches the material **but sets no matrix**.
+`Game::State_MainMenu`'s mode-3 pass calls `CSprite::PaintFrame(13, x, y, 0, 0, 0, colour)`
+through `[sprite vtable + 52]` (`CSprite`'s vtable is `_ZTV7CSprite` `0x50c018`, address point
+`0x50c020`, `PaintFrame` at `0x50c054`); `CFont` is a `CSprite` subclass with its own copy of
+that slot (`0x50bed4`).
+
+#### 6.5.2 The gate
+
+Three facts, all from the code above:
+
+1. **The engine's 2D menu-item pass is gone.** `Menu3DItemManager::DrawItems2D` `0x39a344`,
+   called by `State_MainMenu` at `0x3832ca`, is, in full:
+   `push {lr}; sub sp,#12; ldr r2,[canary_slot]; str; ldr; cmp; bne __stack_chk_fail; add sp,#12;
+   pop {pc}`. It contains no call of any kind. The menu's items are drawn as 3D `Menu3DItem`
+   scene nodes on the mode-4 pass instead, which is why 3D content works and the *items* are
+   not what is missing.
+2. **`Graphics2D`/`glOrthox` cannot run in the main menu** (only `cIGP` builds one), so a log
+   without `glOrthox` is the normal, healthy state of the main menu, not evidence of a missing
+   pass.
+3. **The 2D projection for the game's UI is installed by exactly one function,
+   `CCommonGLDriver::beginScene2D` `0x3f9f44`**, and it has no callers except its vtable slot
+   (offset `+44` from the driver's address point: `0x51ad6c` in `_ZTV COpenGLESDriver`,
+   `0x50e6a4` in `_ZTV CCommonGLDriver`, `0x51b094` in the construction vtable). It saves the
+   3D world/view/projection transforms (`getTransform` `0x3fa1f0`), installs a
+   `SMaterial` built for 2D, then calls `setTransform` (`0x3fa200`) for transformation states
+   0, 1, 3, 4 with the matrix `m[0] = 2/w`, `m[5] = -2/h`, `m[10] = -2/1000`-style built at
+   `0x3fa066..0x3fa132`. `endScene2D` `0x3fa184` puts the 3D matrices back.
+
+   **If that pair never runs, every 2D sprite and glyph is multiplied by the 3D camera's
+   projection and lands outside the viewport** -- invisible, at the right pixel coordinates, with
+   no GL error and no draw missing. That is exactly the reported symptom, and it is the only
+   single-point explanation the code offers.
+
+The measurement in 6.5.3 exists to decide between that and its alternatives with one hardware
+run instead of a guess.
+
+#### 6.5.3 What the port now instruments (`source/schp_ui2d.c`)
+
+Called from `port_load` in the module's writable phase (`so_map_writable` .. `so_finalize`,
+which is the phase `so_util.h` documents as "the phase in which another module hooks it"), so
+the patches are in the pages the kernel then seals RX.
+
+**Mechanism: vtable slots, not function prologues.** Every one of these functions is reachable
+only through a vtable, so replacing the slot needs no instruction copying, nothing to relocate,
+and no PC-relative literal to fix up: the host wrapper logs and then calls the original at its
+own first instruction, with the arguments it was handed. Guest and host are both AArch32 AAPCS
+(softfp, `-mfloat-abi=softfp` in `runtime/runtime.mk`), so the pass-through is exact -- float
+arguments are treated as raw bits so the wrapper cannot depend on the float ABI. Each slot is
+verified first (it must hold `load_virtbase + <original>`); a mismatch logs `... left alone`
+and changes nothing, so another build cannot be silently patched.
+
+| slot (module offset) | was | now |
+|---|---|---|
+| `0x507160` `_ZTV4Game`+8, vfn0 | `Game::DispatchState` `0x2ced2c` | host logger -> original |
+| `0x523d28` `_ZTV10Graphics2D`+8, vfn0 | `Graphics2D::BeginRendering` `0x49ddb0` | host logger -> original |
+| `0x523d2c` vfn1 | `Graphics2D::EndRendering` `0x49dd8c` | host logger -> original |
+| `0x523d30` vfn2 | `Graphics2D::Flush` `0x49da58` | host logger -> original |
+| `0x50bef8` `_ZTV5CFont`+8+0x58 | `CFont::DrawString` `0x3baa5c` | host logger -> original |
+| `0x50c054` `_ZTV7CSprite`+8+52 | `CSprite::PaintFrame` `0x3be4a8` | host logger -> original |
+| `0x50bed4` `_ZTV5CFont`+8+52 | `CSprite::PaintFrame` (font's copy) | host logger -> original |
+| `0x51ae08` / `0x50e740` / `0x51b130` | `CCommonGLDriver::draw2DImage` `0x3fb9e0` | host logger -> original |
+| `0x51ad6c` / `0x50e6a4` / `0x51b094` | `CCommonGLDriver::beginScene2D` `0x3f9f44` | host logger -> original |
+| `0x51ad70` / `0x50e6a8` / `0x51b098` | `CCommonGLDriver::endScene2D` `0x3fa184` | host logger -> original |
+
+`Game::DispatchState` is the state machine's whole dispatch (`StateMachine::UpdateState`
+`0x37c8f0` calls `vtable[0]` for every pass of every state, and there is no direct call to
+`DispatchState` anywhere), so mode 3 = "the 2D pass of `Game::paint`" and mode 4 = "the 3D one"
+come out of the log directly, for every state.
+
+**The one code patch.** `Menu3DItemManager::DrawItems2D` `0x39a344` is reached by a direct `bl`
+(`0x3832ca`), so there is no slot to swap -- but its body draws nothing, which makes it the one
+function that can be reproduced in full in C. Its first 20 bytes are replaced with
+
+```
+2D E9 3F 50   push.w {r0,r1,r2,r3,r4,r5,r12,lr}   8 registers: SP stays 8-byte aligned
+4B 02         ldr    r3,[pc,#8]                   -> the address at +0x10
+98 47         blx    r3                           schp_ui2d_drawitems2d()
+BD E8 3F 90   pop.w  {r0,r1,r2,r3,r4,r5,r12,pc}   restore and return to the caller
+00 BF 00 BF   nop; nop                            padding to the literal
+<word>        the host function
+```
+
+(assembled and byte-compared with `arm-none-eabi-as`), written with `so_patch_code`
+(`runtime/source/so_util.c`), which in the writable phase is a plain `memcpy` into the pages
+`so_finalize` then seals; the kernel's permission change provides the cache maintenance the
+port cannot do from EL0. What is lost is the stack-canary check and `push {lr}`, nothing else.
+
+Log tags: `[2d]` (all of the above) and the per-frame summary
+`[2d] frame N: begin=X flush=Y draws=Z font=F b2d=B/E sprite=S/T img=I states=K`, printed on
+the mode-3 dispatch (once per frame) for the first 8 frames and then at frame 300, and every
+3600 frames.
+
+**The state ids**, from the 24-entry jump table `Game::DispatchState` uses (`0x4a80e4`, each
+entry a byte offset from that base; case bodies `0x2ceda0..0x2cee4e`):
+
+| id | state | id | state | id | state |
+|---|---|---|---|---|---|
+| 0 | `State_MovieTrailer` | 8 | `State_MenuDead` | 16 | `State_SateliteIntro` |
+| 1 | `State_GameIntro` | 9 | -- (the "not found" path) | 17 | `State_MinigamesMenu` |
+| 2 | `State_GameSplash` | 10 | `State_MenuSound` | 18 | `State_LaptopMessage` |
+| **3** | **`State_MainMenu`** (`bl 0x383244` at `0x2cee32`) | 11 | `State_CheatsMenu` | 19 | `State_MinigameLockpicking` |
+| 4 | `State_LoadMenuWorld` | 12 | `State_IGMenu` | 20 | -- |
+| 5 | `State_MenuOptions` | 13 | `State_GamePlay` | 21 | `State_IGP` |
+| 6 | `State_MenuConfirmMM` | 14 | `State_LoadWorld` | 22 | `State_EquipMenu` |
+| 7 | `State_MenuConfirmRestart` | 15 | `State_LoadNextLevel` | 23 | `State_Help` |
+
+so the dispatcher logs, once per distinct (state, mode) pair,
+`[2d] State_MainMenu entered (mode 3)`.
+
+#### 6.5.4 Reading the next run
+
+| in `debug.log` | meaning | next step |
+|---|---|---|
+| `[2d] State_MainMenu entered (mode 3)` and `(mode 4)` | the state machine is dispatching both passes | expected |
+| `[2d] DrawItems2D entered` | `State_MainMenu`'s 2D pass really runs and really draws nothing itself | expected |
+| `b2d=0/0` with `sprite`/`img` > 0 | **`beginScene2D` is never called**: the 2D draws are transformed by the 3D camera. This is the gate | fix below |
+| `b2d=1/1` and `img=0` | the 2D bracket runs but the sprites never reach the driver | the gate is in `CSprite`/`CFont` |
+| `sprite=0 font=0 img=0` | the mode-3 pass runs and draws nothing at all | the gate is upstream, in `State_MainMenu`'s own branch at `0x383302` |
+| `begin=1` / `flush=1` | the IGP store overlay is drawing | unrelated to the menus |
+| every `patched: ... =1` and no `left alone` | the build is the one this document describes | -- |
+
+If the `b2d=0/0` case is what the log shows, the fix is the one the engine itself would have
+applied: install a screen-space ortho projection (`glOrtho(0, w, h, 0, -1, 1)` in float, identity
+modelview, `GL_DEPTH_TEST` off) for the duration of each 2D submission, and restore the 3D
+matrices after it. The port can key that precisely now, because `source/schp_ui2d.c` already
+marks the exact entry and exit of the 2D draws (`draw2DImage` and `CSprite::PaintFrame`
+wrappers) -- a `ui2d_depth` counter that the GL layer's draw wrapper consults, rather than the
+heuristic `GL_FIXED`/`glOrthox` classification of 6.4, which cannot fire on this path at all.
