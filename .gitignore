@@ -42,3 +42,7 @@ capture-*.bmp
 *.mp4
 *.mov
 
+
+# The player's own settings file (the game writes it on first start)
+config.ini
+
