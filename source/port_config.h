@@ -1,12 +1,12 @@
-/* port_config.h -- Splinter Cell Conviction (Android 3.2.2) for Switch.
+/* port_config.h -- Splinter Cell Conviction (Android 3.0.4) for Switch.
  *
  * MACROS ONLY: the runtime's exc32.S includes this header through
  * rt_settings.h, so nothing here may be C code.
  *
- * The build this port runs is the Gameloft Android release 3.2.2:
+ * The build this port runs is the Gameloft Android universal (HD) release:
  *
- *   com.gameloft.android.GAND.GloftSCHP.ML  3.2.2
- *   lib/armeabi-v7a/libschp.so              4371571 bytes (SONAME libscc.so)
+ *   com.gameloft.android.GAND.GloftSCHP.ML  3.0.4
+ *   lib/armeabi/libschp.so                  7940271 bytes (SONAME libscc.so)
  *
  * The engine is Gameloft's in-house Irrlicht fork -- the same family as
  * N.O.V.A. 1 and Modern Combat: Sandstorm -- OpenGL ES 1.1 fixed function
@@ -25,10 +25,14 @@
  * (/data/data/<pkg>/files, /data/app/<pkg>-1/base.apk) is built around it. */
 #define PORT_PACKAGE "com.gameloft.android.GAND.GloftSCHP.ML"
 
-/* The engine library, as the APK's lib/armeabi-v7a entry is named. */
+/* The engine library, as the APK's lib/armeabi entry is named. */
 #define SCHP_LIB      "libschp.so"
-#define SCHP_LIB_SIZE 4371571UL
-#define SCHP_VERSION  "3.2.2"
+#define SCHP_LIB_SIZE 7940271UL
+#define SCHP_VERSION  "3.0.4"
+
+/* The universal build's ABI directory: the runtime's default is the Xperia
+ * Play build's lib/armeabi-v7a/. */
+#define PORT_ABI_DIR "lib/armeabi/"
 
 /* The Java namespace the engine exports its natives under. */
 #define SCHP_PFX "Java_com_gameloft_android_GAND_GloftSCHP_ML_"
@@ -48,7 +52,7 @@
 #define PORT_APK_ROLES                                                                   \
   {.what = "the game",                                                                   \
    .name = "Splinter Cell Conviction.apk",                                               \
-   .need = (const char *const[]){"lib/armeabi-v7a/" SCHP_LIB, NULL},                     \
+   .need = (const char *const[]){"lib/armeabi/" SCHP_LIB, NULL},                         \
    .package = "com.gameloft.android.GAND.GloftSCHP.ML",                                     \
    .flags = RT_APK_PACKAGE_PREFIX | RT_APK_PACKAGE_BONUS}
 
@@ -56,7 +60,7 @@
  * slCreateEngine refuses and nothing asks again. */
 #define RT_OPENSLES 0
 
-/* The engine's image is 4.2 MiB of code + data and ~170 KiB of .bss; 32 MiB
+/* The engine's image is 6.1 MiB of code + data and ~200 KiB of .bss; 32 MiB
  * is the runtime default and leaves room for the loader's own structures. */
 #define PORT_SO_REGION_BYTES (32u * 1024 * 1024)
 

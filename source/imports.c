@@ -6,11 +6,37 @@
  */
 #include "imports.h"
 
+extern const char sym___aeabi_d2f[] __asm__("__aeabi_d2f");
+extern const char sym___aeabi_d2iz[] __asm__("__aeabi_d2iz");
+extern const char sym___aeabi_dadd[] __asm__("__aeabi_dadd");
+extern const char sym___aeabi_dcmpeq[] __asm__("__aeabi_dcmpeq");
+extern const char sym___aeabi_dcmpge[] __asm__("__aeabi_dcmpge");
+extern const char sym___aeabi_dcmpgt[] __asm__("__aeabi_dcmpgt");
+extern const char sym___aeabi_dcmple[] __asm__("__aeabi_dcmple");
+extern const char sym___aeabi_dcmplt[] __asm__("__aeabi_dcmplt");
+extern const char sym___aeabi_ddiv[] __asm__("__aeabi_ddiv");
+extern const char sym___aeabi_dmul[] __asm__("__aeabi_dmul");
+extern const char sym___aeabi_dsub[] __asm__("__aeabi_dsub");
+extern const char sym___aeabi_f2d[] __asm__("__aeabi_f2d");
+extern const char sym___aeabi_f2iz[] __asm__("__aeabi_f2iz");
 extern const char sym___aeabi_f2lz[] __asm__("__aeabi_f2lz");
+extern const char sym___aeabi_fadd[] __asm__("__aeabi_fadd");
+extern const char sym___aeabi_fcmpeq[] __asm__("__aeabi_fcmpeq");
+extern const char sym___aeabi_fcmpge[] __asm__("__aeabi_fcmpge");
+extern const char sym___aeabi_fcmpgt[] __asm__("__aeabi_fcmpgt");
+extern const char sym___aeabi_fcmple[] __asm__("__aeabi_fcmple");
+extern const char sym___aeabi_fcmplt[] __asm__("__aeabi_fcmplt");
+extern const char sym___aeabi_fdiv[] __asm__("__aeabi_fdiv");
+extern const char sym___aeabi_fmul[] __asm__("__aeabi_fmul");
+extern const char sym___aeabi_fsub[] __asm__("__aeabi_fsub");
+extern const char sym___aeabi_i2d[] __asm__("__aeabi_i2d");
+extern const char sym___aeabi_i2f[] __asm__("__aeabi_i2f");
 extern const char sym___aeabi_idiv[] __asm__("__aeabi_idiv");
 extern const char sym___aeabi_idivmod[] __asm__("__aeabi_idivmod");
 extern const char sym___aeabi_l2f[] __asm__("__aeabi_l2f");
 extern const char sym___aeabi_ldivmod[] __asm__("__aeabi_ldivmod");
+extern const char sym___aeabi_ui2d[] __asm__("__aeabi_ui2d");
+extern const char sym___aeabi_ui2f[] __asm__("__aeabi_ui2f");
 extern const char sym___aeabi_uidiv[] __asm__("__aeabi_uidiv");
 extern const char sym___aeabi_uidivmod[] __asm__("__aeabi_uidivmod");
 extern const char sym___aeabi_unwind_cpp_pr0[] __asm__("__aeabi_unwind_cpp_pr0");
@@ -49,6 +75,7 @@ extern const char sym_b_fgetc[] __asm__("b_fgetc");
 extern const char sym_b_floorf[] __asm__("b_floorf");
 extern const char sym_b_fopen[] __asm__("b_fopen");
 extern const char sym_b_fprintf[] __asm__("b_fprintf");
+extern const char sym_b_fputs[] __asm__("b_fputs");
 extern const char sym_b_fread[] __asm__("b_fread");
 extern const char sym_b_fseek[] __asm__("b_fseek");
 extern const char sym_b_ftell[] __asm__("b_ftell");
@@ -105,11 +132,37 @@ DynLibFunction dcr_imports[] = {
     {"_Znaj", (uintptr_t)sym_b__Znaj},
     {"_Znwj", (uintptr_t)sym_b__Znwj},
     {"__aeabi_atexit", (uintptr_t)sym_b___aeabi_atexit},
+    {"__aeabi_d2f", (uintptr_t)sym___aeabi_d2f},
+    {"__aeabi_d2iz", (uintptr_t)sym___aeabi_d2iz},
+    {"__aeabi_dadd", (uintptr_t)sym___aeabi_dadd},
+    {"__aeabi_dcmpeq", (uintptr_t)sym___aeabi_dcmpeq},
+    {"__aeabi_dcmpge", (uintptr_t)sym___aeabi_dcmpge},
+    {"__aeabi_dcmpgt", (uintptr_t)sym___aeabi_dcmpgt},
+    {"__aeabi_dcmple", (uintptr_t)sym___aeabi_dcmple},
+    {"__aeabi_dcmplt", (uintptr_t)sym___aeabi_dcmplt},
+    {"__aeabi_ddiv", (uintptr_t)sym___aeabi_ddiv},
+    {"__aeabi_dmul", (uintptr_t)sym___aeabi_dmul},
+    {"__aeabi_dsub", (uintptr_t)sym___aeabi_dsub},
+    {"__aeabi_f2d", (uintptr_t)sym___aeabi_f2d},
+    {"__aeabi_f2iz", (uintptr_t)sym___aeabi_f2iz},
     {"__aeabi_f2lz", (uintptr_t)sym___aeabi_f2lz},
+    {"__aeabi_fadd", (uintptr_t)sym___aeabi_fadd},
+    {"__aeabi_fcmpeq", (uintptr_t)sym___aeabi_fcmpeq},
+    {"__aeabi_fcmpge", (uintptr_t)sym___aeabi_fcmpge},
+    {"__aeabi_fcmpgt", (uintptr_t)sym___aeabi_fcmpgt},
+    {"__aeabi_fcmple", (uintptr_t)sym___aeabi_fcmple},
+    {"__aeabi_fcmplt", (uintptr_t)sym___aeabi_fcmplt},
+    {"__aeabi_fdiv", (uintptr_t)sym___aeabi_fdiv},
+    {"__aeabi_fmul", (uintptr_t)sym___aeabi_fmul},
+    {"__aeabi_fsub", (uintptr_t)sym___aeabi_fsub},
+    {"__aeabi_i2d", (uintptr_t)sym___aeabi_i2d},
+    {"__aeabi_i2f", (uintptr_t)sym___aeabi_i2f},
     {"__aeabi_idiv", (uintptr_t)sym___aeabi_idiv},
     {"__aeabi_idivmod", (uintptr_t)sym___aeabi_idivmod},
     {"__aeabi_l2f", (uintptr_t)sym___aeabi_l2f},
     {"__aeabi_ldivmod", (uintptr_t)sym___aeabi_ldivmod},
+    {"__aeabi_ui2d", (uintptr_t)sym___aeabi_ui2d},
+    {"__aeabi_ui2f", (uintptr_t)sym___aeabi_ui2f},
     {"__aeabi_uidiv", (uintptr_t)sym___aeabi_uidiv},
     {"__aeabi_uidivmod", (uintptr_t)sym___aeabi_uidivmod},
     {"__aeabi_unwind_cpp_pr0", (uintptr_t)sym___aeabi_unwind_cpp_pr0},
@@ -147,6 +200,7 @@ DynLibFunction dcr_imports[] = {
     {"fmodf", (uintptr_t)sym_fmodf},
     {"fopen", (uintptr_t)sym_b_fopen},
     {"fprintf", (uintptr_t)sym_b_fprintf},
+    {"fputs", (uintptr_t)sym_b_fputs},
     {"fread", (uintptr_t)sym_b_fread},
     {"free", (uintptr_t)sym_free},
     {"fseek", (uintptr_t)sym_b_fseek},

@@ -3,7 +3,7 @@
 **English** | [中文](README.zh-CN.md) · [Reverse-engineering notes](docs/RE_NOTES.md) · [Port status](docs/PORT_STATUS.md)
 
 An unofficial port of Gameloft's *Tom Clancy's Splinter Cell: Conviction*
-(the Android 3.2.2 release, `com.gameloft.android.GAND.GloftSCHP`) to the
+(the Android 3.0.4 universal release, `com.gameloft.android.GAND.GloftSCHP`) to the
 Nintendo Switch. The game's own 32-bit ARM engine (`libschp.so`) runs as an
 AArch32 process on the console, with libnx32 underneath and Mesa's nouveau
 driver for graphics. No emulator, no Java VM: this is the game's own code,
@@ -28,8 +28,8 @@ Version **0.0.1**. What is proven here, and what is not:
 |---|---|
 | 32-bit game program (NSO + NPDM + NSP) | builds; `check_nso.py` / `check_npdm.py` pass |
 | 64-bit launcher NRO | builds, icon embedded |
-| Import binding | 187 imports, **187 bound, 0 missing** (95 `gl*` left to the GL layer) |
-| Engine names, Java names | **20/20 natives and 50/50 Java methods** found (`tools/check_port.py`) |
+| Import binding | 214 imports, **119 bound, 0 missing** (95 `gl*` left to the GL layer) |
+| Engine names, Java names | **18/18 natives and 48/48 Java methods** found (`tools/check_port.py`) |
 | Boot sequence | **reconstructed from the dex**, byte for byte (see `docs/analysis/B_java_layer.md`) |
 | First hardware run | **not yet** — no console was used to write this |
 
@@ -38,8 +38,8 @@ exactly which parts were read out of the game and which are a port decision.
 
 ## What you need
 
-* The game's APK — an **armeabi-v7a** build carrying
-  `lib/armeabi-v7a/libschp.so` (4 371 571 bytes for 3.2.2).
+* The game's APK — the **universal (HD) 3.0.4** build carrying
+  `lib/armeabi/libschp.so` (7 940 271 bytes).
 * The game's data, about **420 MB**, keeping the phone's own folder name:
   `gameloft/games/SCHP/`.
 * A Switch with Atmosphère (32-bit homebrew support) and a launcher that can
@@ -52,7 +52,7 @@ Nothing of the game is in this repository: no APK, no data, no textures.
 1. Unpack the release zip at the root of your SD card, so that
    `sdmc:/switch/SplinterCellConviction_nx/` holds the NRO.
 2. Copy **your own** game files in, next to the NRO:
-   - the APK (any file name — it only has to contain `lib/armeabi-v7a/libschp.so`);
+   - the APK (any file name — it only has to contain `lib/armeabi/libschp.so`);
    - the data folder, as it sits on the phone:
      `gameloft/games/SCHP/data/{entities.pack, sprites.pack, menus.pack,
      strings.pack, particles.pack, location_01_malta.pack, ..., sound/, igp/,

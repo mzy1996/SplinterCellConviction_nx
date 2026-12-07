@@ -11,9 +11,9 @@ APK. What that means, honestly:
 | Its NSO is well formed | `tools/check_nso.py`: 3 segments, hashes, sizes match the ELF |
 | The NSP is installable and retargetable | `tools/check_npdm.py`: program id `0x01000000000010D6`, `is_64_bit=0` |
 | The 64-bit launcher builds | `./launcher/build.sh` → `launcher/SplinterCellConviction_nx.nro` |
-| Every engine import has a landing place | 187 imports, **0 missing**; the 95 `gl*` are served by the GL layer |
-| Every engine symbol the port calls exists | `tools/check_port.py`: 20/20 natives |
-| Every Java method the port answers exists | `tools/check_port.py`: 50/50 methods |
+| Every engine import has a landing place | 214 imports, **119 bound, 0 missing**; the 95 `gl*` are served by the GL layer |
+| Every engine symbol the port calls exists | `tools/check_port.py`: 18/18 natives |
+| Every Java method the port answers exists | `tools/check_port.py`: 48/48 methods |
 | The boot order | reconstructed from `classes.dex`, quoted in `docs/analysis/B_java_layer.md` |
 | The texture formats | proven byte by byte in `docs/analysis/C_data_formats.md` |
 | The language switch | disassembled: `cmp r6,#7` + 8-way `tbb`, index 7 = Chinese |
@@ -41,6 +41,18 @@ stack. The fix is to keep the driver's own pointer handed in by
 `port_gl_wrap` and never look it up again. The same run also showed the APK's
 package is `...GloftSCHP.ML` (fixed) and the engine being told 854x480 (kept:
 it is the size this data set was authored for).
+
+**The base package was later switched** from the Xperia Play build (3.2.2,
+`lib/armeabi-v7a/libschp.so`, 4 371 571 bytes) to the universal/HD one (3.0.4,
+`lib/armeabi/libschp.so`, 7 940 271 bytes): same package, same JNI prefix, same
+`GameRenderer.nativeInit(IIII)`, and 18 of the 20 natives (the configuration
+and touchpad ones are gone). Two signatures did change shape:
+`GameGLSurfaceView.nativeOnTouch` no longer takes the leading `source` int, and
+`SCHP.nativeInit`/`nativeOnKeyDown`/`nativeOnKeyUp` take one int less -- so the
+port's touch call still sends `source` where the new engine reads the action
+and has to be shifted before the HUD can work. The universal engine is
+soft-float, which is why 21 `__aeabi_*` helpers joined the import table as
+passthroughs. The comparison is in `docs/analysis/E_universal_build.md`.
 
 ## Not proven yet
 

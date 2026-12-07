@@ -2,7 +2,7 @@
 
 [English](README.md) | **中文** · [逆向记录](docs/RE_NOTES.md) · [移植状态](docs/PORT_STATUS.md)
 
-Gameloft《汤姆·克兰西之细胞分裂5：断罪》**Android 3.2.2 版**
+Gameloft《汤姆·克兰西之细胞分裂5：断罪》**Android 3.0.4 通用（HD）版**
 （`com.gameloft.android.GAND.GloftSCHP`）的非官方 Switch 移植。游戏自带的
 32 位 ARM 引擎（`libschp.so`）以 **AArch32 原生**运行在大气层上，底下是
 libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java 虚拟机——
@@ -26,8 +26,8 @@ libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java �
 |---|---|
 | 32 位游戏程序（NSO + NPDM + NSP） | 构建通过；`check_nso.py` / `check_npdm.py` 通过 |
 | 64 位启动器 NRO | 构建通过，图标已嵌入 |
-| 导入表绑定 | 187 个导入，**187 全部绑定，0 缺失**（95 个 `gl*` 交给 GL 层） |
-| 引擎符号 / Java 方法 | **20/20 个 native、50/50 个 Java 方法**全部找到（`tools/check_port.py`） |
+| 导入表绑定 | 214 个导入，**119 个绑定，0 缺失**（95 个 `gl*` 交给 GL 层） |
+| 引擎符号 / Java 方法 | **18/18 个 native、48/48 个 Java 方法**全部找到（`tools/check_port.py`） |
 | 启动序列 | **从 classes.dex 逐条还原**，见 `docs/analysis/B_java_layer.md` |
 | 实机运行 | **尚未**——本次移植没有使用真机验证 |
 
@@ -36,8 +36,8 @@ libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java �
 
 ## 需要准备
 
-* 游戏 APK —— **armeabi-v7a** 版，内含
-  `lib/armeabi-v7a/libschp.so`（3.2.2 版为 4 371 571 字节）。
+* 游戏 APK —— **通用（HD）3.0.4** 版，内含
+  `lib/armeabi/libschp.so`（7 940 271 字节）。
 * 游戏数据，约 **420 MB**，目录名保持手机上的原名：`gameloft/games/SCHP/`。
 * 一台支持 32 位自制程序的大气层 Switch，以及能安装 forwarder 的启动器
   （sphaira 或等价物）。
@@ -49,7 +49,7 @@ libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java �
 1. 把发布压缩包解到 SD 卡根目录，使 `sdmc:/switch/SplinterCellConviction_nx/` 下有
    NRO。
 2. 把**你自己的**游戏文件放到 NRO 旁边：
-   - APK（文件名随意，只要内含 `lib/armeabi-v7a/libschp.so`）；
+   - APK（文件名随意，只要内含 `lib/armeabi/libschp.so`）；
    - 数据目录，保持手机上的结构：
      `gameloft/games/SCHP/data/{entities.pack, sprites.pack, menus.pack,
      strings.pack, particles.pack, location_01_malta.pack, …, sound/, igp/,

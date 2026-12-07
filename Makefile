@@ -1,5 +1,5 @@
 #---------------------------------------------------------------------------------
-# Splinter Cell Conviction (Android 3.2.2) -- Nintendo Switch wrapper
+# Splinter Cell Conviction (Android 3.0.4) -- Nintendo Switch wrapper
 # (32-bit/AArch32, android32/dcr32).
 #
 # Ships NO game code and NO game assets: the player's own APK supplies

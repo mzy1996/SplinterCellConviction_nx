@@ -5,7 +5,7 @@ The 32-bit program calls the engine's exported JNI natives by their mangled
 symbol names, and the engine calls back into Java methods by name through the
 port's JNI table. A misspelt symbol is a fatal error on the console; a
 misspelt Java method is a silent wrong answer. Both are cheap to check here,
-against the player's own APK (work/apk, written by the extraction step).
+against the player's own APK (work/apk2, written by the extraction step).
 
     python3 tools/check_port.py [--quiet]
 
@@ -16,12 +16,14 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.dirname(HERE)
-SO = os.path.join(PORT, "work", "apk", "lib", "armeabi-v7a", "libschp.so")
-DEX = os.path.join(PORT, "work", "apk", "classes.dex")
+SO = os.path.join(PORT, "work", "apk2", "lib", "armeabi", "libschp.so")
+DEX = os.path.join(PORT, "work", "apk2", "classes.dex")
 
 PFX = "Java_com_gameloft_android_GAND_GloftSCHP_ML_"
 
-# Every native schp_main.c / schp_input.c resolves by name.
+# Every native schp_main.c / schp_input.c resolves by name. The universal build
+# dropped nativeOnConfigurationChanged and nativeProcessTouchpadAsPointer --
+# the port never called either.
 ENGINE_NATIVES = [
     "SCHP_nativeInit",
     "SCHP_nativeGetInfo",
@@ -30,8 +32,6 @@ ENGINE_NATIVES = [
     "SCHP_nativeOrientation",
     "SCHP_nativeOnKeyDown",
     "SCHP_nativeOnKeyUp",
-    "SCHP_nativeOnConfigurationChanged",
-    "SCHP_nativeProcessTouchpadAsPointer",
     "GameRenderer_nativeInit",
     "GameRenderer_nativeRender",
     "GameRenderer_nativeResize",
@@ -46,7 +46,10 @@ ENGINE_NATIVES = [
 ]
 
 # Every method schp_jni.c answers (the engine looks these up on the jclass it
-# was handed). They must all exist in the dex.
+# was handed). They must all exist in the dex. The universal build renamed
+# LaunchGetGames to launchGetGames()V, which schp_jni.c does not answer, and
+# setProcessPositionEvents is a framework method (android/view/ViewRoot), never
+# in the game's dex.
 JAVA_METHODS = [
     "isSoundLoaded", "isSoundLoadedBig", "loadSound", "loadSoundBig", "playSound",
     "playSoundBig", "unloadSound", "unloadSoundBig", "pauseSound", "pauseSoundBig",
@@ -57,8 +60,8 @@ JAVA_METHODS = [
     "releaseSoundPool", "initSoundPoolArray", "refreshSoundPool", "isMediaPlaying",
     "loadMovie", "isVideoCompleted", "resetVideo", "detectPhoneLang",
     "detectPhoneManufacturer", "Paused", "OpenGLive", "openBrowser",
-    "sendAppToBackground", "Exit", "DebugLog", "LaunchGetGames", "GetCurrentTime",
-    "Pause", "isWifiEnabled", "isMotoPhone", "setProcessPositionEvents",
+    "sendAppToBackground", "Exit", "DebugLog", "GetCurrentTime",
+    "Pause", "isWifiEnabled", "isMotoPhone",
 ]
 
 
@@ -75,7 +78,7 @@ def dynsyms(path):
 def main(argv):
     quiet = "--quiet" in argv
     if not os.path.exists(SO) or not os.path.exists(DEX):
-        print("check_port: work/apk not extracted; nothing to check", file=sys.stderr)
+        print("check_port: work/apk2 not extracted; nothing to check", file=sys.stderr)
         return 0
 
     syms = {n for n, defined, _ in dynsyms(SO) if defined}

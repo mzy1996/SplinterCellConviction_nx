@@ -1,4 +1,4 @@
-/* schp_main.c -- Splinter Cell Conviction (Android 3.2.2) on the
+/* schp_main.c -- Splinter Cell Conviction (Android 3.0.4) on the
  * android32/dcr32 runtime: from the player's APK to the engine's frame loop.
  *
  * What the game's own Java layer does, read out of classes.dex:
@@ -87,7 +87,7 @@ const RtSetupPlan port_setup_plan = {
     .libs = k_libs,
     .nlibs = 1,
     .libs_what = "Unpacking the game's engine",
-    .apk_requirement = "Splinter Cell Conviction for armeabi-v7a (Android 3.2.2)",
+    .apk_requirement = "Splinter Cell Conviction universal (Android " SCHP_VERSION ")",
     .libs_p0 = 0,
     .libs_p1 = 900,
     .classes_p0 = 900,
@@ -97,9 +97,9 @@ const RtSetupPlan port_setup_plan = {
 };
 
 const char *port_apk_help(void) {
-  return "Copy the game's APK (the 3.2.2 armeabi-v7a build) to\n"
+  return "Copy the game's APK (the " SCHP_VERSION " universal build) to\n"
          "/switch/" PORT_NAME "/ (any name; it must contain\n"
-         "lib/armeabi-v7a/" SCHP_LIB "), and the game's data to\n"
+         "lib/armeabi/" SCHP_LIB "), and the game's data to\n"
          "/switch/" PORT_NAME "/gameloft/games/SCHP/\n"
          "(data/entities.pack, data/sprites.pack, data/menus.pack,\n"
          " data/strings.pack, data/particles.pack, data/location_*.pack,\n"
@@ -157,8 +157,9 @@ static void *lookup(const char *name) {
 static void *need(const char *name) {
   void *p = lookup(name);
   if (!p)
-    fatal_error("%s has no %s: not a Splinter Cell Conviction 3.2.2 engine build?", SCHP_LIB,
-                name);
+    fatal_error("%s has no %s: not a Splinter Cell Conviction " SCHP_VERSION
+                " engine build?",
+                SCHP_LIB, name);
   return p;
 }
 
@@ -195,7 +196,8 @@ int port_load(const char *apk) {
   unsigned long size = (unsigned long)rt_file_size(path);
   debugPrintf("[schp] %s (%lu bytes) mapped at %p\n", SCHP_LIB, size, g_schp_mod.load_virtbase);
   if (size != SCHP_LIB_SIZE)
-    debugPrintf("[schp] WARNING: expected %lu bytes (Android 3.2.2); this may be another build\n",
+    debugPrintf("[schp] WARNING: expected %lu bytes (Android " SCHP_VERSION
+                "); this may be another build\n",
                 (unsigned long)SCHP_LIB_SIZE);
 
   pick_data_dir();

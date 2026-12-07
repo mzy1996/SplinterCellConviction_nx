@@ -3,8 +3,8 @@
  *
  * The launcher (64-bit) runs before the 32-bit game program is installed, so
  * it is the only place a player can read what is wrong before anything is
- * written to the SD card. There is one build this port runs (the 3.2.2
- * armeabi-v7a release), so there is no build chooser -- only the data check,
+ * written to the SD card. There is one build this port runs (the 3.0.4
+ * universal release), so there is no build chooser -- only the data check,
  * the library check and the instructions.
  * MIT.
  */
@@ -19,7 +19,7 @@
 #include "port_config.h"
 #include "rt_apkfind.h"
 
-#define SCHP_LIB_ENTRY "lib/armeabi-v7a/" SCHP_LIB
+#define SCHP_LIB_ENTRY "lib/armeabi/" SCHP_LIB
 
 static int in_game_dir(const char *rel, unsigned long *size) {
   char path[512];
@@ -105,17 +105,17 @@ void port_launcher_apk_note(const char *apk_path) {
     return;
   }
   printf("  engine: " SCHP_LIB " %lu bytes -- %s\n", size,
-         size == SCHP_LIB_SIZE ? "the 3.2.2 armeabi-v7a build" : "an unknown build");
+         size == SCHP_LIB_SIZE ? "the " SCHP_VERSION " universal build" : "an unknown build");
 }
 
 void port_launcher_instructions(void) {
   printf("  1. put your Splinter Cell Conviction APK in /switch/" PORT_NAME "\n"
          "     (any file name; it just has to contain\n"
-         "     lib/armeabi-v7a/" SCHP_LIB "; the \"engine:\" line above says\n"
+         "     lib/armeabi/" SCHP_LIB "; the \"engine:\" line above says\n"
          "     whether the one found is the build this port runs)\n");
 }
 
 void port_launcher_apk_help(void) {
-  printf("\nNo APK with lib/armeabi-v7a/" SCHP_LIB " in /switch/" PORT_NAME ".\n"
+  printf("\nNo APK with lib/armeabi/" SCHP_LIB " in /switch/" PORT_NAME ".\n"
          "Copy the game's APK there (any name).\n");
 }
