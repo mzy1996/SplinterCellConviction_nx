@@ -23,12 +23,12 @@
 
 /* The package the APK declares. The runtime's Android path translation
  * (/data/data/<pkg>/files, /data/app/<pkg>-1/base.apk) is built around it. */
-#define PORT_PACKAGE "com.gameloft.android.GAND.GloftSCHP.ML"
+#define PORT_PACKAGE "com.gameloft.android.GAND.GloftSCHP"
 
 /* The engine library, as the APK's lib/armeabi entry is named. */
 #define SCHP_LIB      "libschp.so"
-#define SCHP_LIB_SIZE 7940271UL
-#define SCHP_VERSION  "3.0.4"
+#define SCHP_LIB_SIZE 4381827UL
+#define SCHP_VERSION  "3.2.0"
 
 /* The universal build's ABI directory: the runtime's default is the Xperia
  * Play build's lib/armeabi-v7a/. */
@@ -53,7 +53,7 @@
   {.what = "the game",                                                                   \
    .name = "Splinter Cell Conviction.apk",                                               \
    .need = (const char *const[]){"lib/armeabi/" SCHP_LIB, NULL},                         \
-   .package = "com.gameloft.android.GAND.GloftSCHP.ML",                                     \
+   .package = "com.gameloft.android.GAND.GloftSCHP",                                     \
    .flags = RT_APK_PACKAGE_PREFIX | RT_APK_PACKAGE_BONUS}
 
 /* The engine's audio is Java-side (GLMediaPlayer/GLSoundPool), not OpenSL ES:

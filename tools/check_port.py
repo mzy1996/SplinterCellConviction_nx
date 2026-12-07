@@ -5,7 +5,7 @@ The 32-bit program calls the engine's exported JNI natives by their mangled
 symbol names, and the engine calls back into Java methods by name through the
 port's JNI table. A misspelt symbol is a fatal error on the console; a
 misspelt Java method is a silent wrong answer. Both are cheap to check here,
-against the player's own APK (work/apk2, written by the extraction step).
+against the player's own APK (work/apk320, written by the extraction step).
 
     python3 tools/check_port.py [--quiet]
 
@@ -78,7 +78,7 @@ def dynsyms(path):
 def main(argv):
     quiet = "--quiet" in argv
     if not os.path.exists(SO) or not os.path.exists(DEX):
-        print("check_port: work/apk2 not extracted; nothing to check", file=sys.stderr)
+        print("check_port: work/apk320 not extracted; nothing to check", file=sys.stderr)
         return 0
 
     syms = {n for n, defined, _ in dynsyms(SO) if defined}

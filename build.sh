@@ -34,7 +34,7 @@ command -v "$PY" >/dev/null 2>&1 || PY=python
 
 # The port reaches into libschp.so and classes.dex by name; a misspelt symbol is
 # a fatal error on the console and a misspelt Java method is a silent wrong
-# answer. Checked here when the APK has been extracted (work/apk2).
-if [ -f "$HERE/work/apk2/lib/armeabi/libschp.so" ]; then
+# answer. Checked here when the APK has been extracted (work/apk320).
+if [ -f "$HERE/work/apk320/lib/armeabi/libschp.so" ]; then
   "$PY" "$HERE/tools/check_port.py" --quiet || true
 fi
