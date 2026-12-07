@@ -422,9 +422,10 @@ the size itself is the block count of the format:
 40709c  adds r5, r1, #3 ; asrs r6, r7, #2      ; blocks_y = (h+3)/4
 4070a4  adds r5, r2, #3 ; asrs r5, r5, #2      ; blocks_x = (w+3)/4
 4070b4  muls r5, r6                            ; blocks
-4070b8  ldr  r6, [r8, #32]                     ; internalformat
-4070b8  cmp  fp, r9 (0x83f1) ; movs r7,#8 / #16 ; DXT1 8 B/block, else 16
-4070c2  muls r7, r5 ; str r7, [r3]             ; sizes[i] = blocks * block
+4070b8  ldr  r6, [r8, #32]                    ; internalformat
+4070bc  cmp  fp, r9 (0x83f1)                   ; 8 B/block if DXT1, else 16
+4070c2  muls r7, r5                            ; size = blocks * block
+4070c6  str  r7, [r3]                          ; sizes[i]
 ```
 
 `LoadTextureFromDDSData` then uploads `image[0x18] + 1` levels: `ldr r3,[r6,#24]; adds
