@@ -25,10 +25,16 @@
  *      or S3TC/DXT1/3/5 (the universal build's DDS textures). Mesa serves
  *      neither, so both are decoded to RGBA8 here (schp_pvrtc.c, schp_dxt.c);
  *      anything left over becomes an empty RGBA image rather than an
- *      unallocated texture the engine would sample as white.
+ *      unallocated texture the engine would sample as white. Every level of a
+ *      format served here gets an RGBA image, including the one level the
+ *      engine uploads past the end of its own size table with no payload at
+ *      all (see the DXT branch: that upload is the sprite path's).
  *   4. GL_COMBINE, which ES 1 has only as an extension: replaced by
  *      GL_MODULATE (schp_gl_oes.c), as the sibling port of this engine
  *      family had to.
+ *   5. glOrthox/glDrawArrays, only to measure the 2D (menu/HUD) pass once if
+ *      it ever needs diagnosing: the first two draws after a 2D ortho are
+ *      logged with the state the UI is using.
  * MIT.
  */
 #include <stdint.h>
@@ -300,6 +306,8 @@ extern int schp_pvrtc_decode(const uint8_t *src, size_t src_len, int w, int h, i
 /* The universal build's data set is DDS/S3TC instead (schp_dxt.c). */
 extern int schp_dxt_decode(const uint8_t *src, size_t src_len, int w, int h, int ifmt,
                            uint8_t *dst);
+/* the byte count of one S3TC level, from the format and the dimensions */
+extern size_t schp_dxt_level_bytes(int ifmt, int w, int h);
 
 #define GL_BGRA 0x80E1
 #define GL_RGB 0x1907
@@ -343,7 +351,58 @@ static void my_glTexImage2D(unsigned target, int level, int ifmt, int w, int h, 
   real_teximage2d(target, level, ifmt, w, h, border, fmt, type, data);
 }
 
-/* The RGB565 / RGBA4444 uploads go through untouched: Mesa takes them. */
+/* What the compressed branch below has served (the first few of each are
+ * logged) and how many levels it had to leave empty. */
+static unsigned s_pvrtc_count, s_bgra_count, s_dxt_count, s_comp_empty;
+
+/* How many bytes one level of a compressed format holds, from the format and
+ * the dimensions alone. This is what a caller that passes imageSize 0 still
+ * means, and it is exactly what the two decoders here expect. */
+static size_t compressed_level_bytes(unsigned ifmt, int w, int h) {
+  if (ifmt >= 0x83F0u && ifmt <= 0x83F3u) /* S3TC: the decoder's own maths */
+    return schp_dxt_level_bytes((int)ifmt, w, h);
+  if (ifmt >= 0x8C00u && ifmt <= 0x8C03u) { /* PVRTC */
+    const int two = (ifmt == 0x8C01u || ifmt == 0x8C03u);
+    const int bw = two ? 8 : 4;
+    int nbx = (w + bw - 1) / bw, nby = (h + 3) / 4;
+    if (nbx < 2)
+      nbx = 2;
+    if (nby < 2)
+      nby = 2;
+    return (size_t)nbx * (size_t)nby * 8u;
+  }
+  return 0;
+}
+
+/* Leave a level the engine named but has no payload for as a defined RGBA
+ * image. It has to exist: with GL_NEAREST_MIPMAP_NEAREST set by the loader
+ * (schp2_disasm.txt, glTexParameterf 0x2600 at 0x4066d0) a missing level makes
+ * the whole texture incomplete, and with a zeroed level the sample is simply
+ * transparent black. Returns 1 when the level was allocated. */
+static int upload_empty_level(unsigned target, int level, int w, int h, int border) {
+  if (!real_teximage2d || w <= 0 || h <= 0)
+    return 0;
+  void *zero = calloc((size_t)w * (size_t)h * 4u, 1);
+  if (!zero)
+    return 0;
+  real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, zero);
+  free(zero);
+  return 1;
+}
+
+/* One log per shape of upload the decoders cannot serve, with every argument:
+ * the next run's debug.log then names the format and the numbers instead of a
+ * bare GL error. */
+static void log_unhandled(const char *what, unsigned ifmt, int level, int w, int h, int border,
+                          int image_size, const void *data) {
+  static unsigned budget = 8;
+  if (budget) {
+    budget--;
+    debugPrintf("[gl] %s: fmt 0x%x level %d %dx%d border %d imageSize %d data %p\n", what, ifmt,
+                level, w, h, border, image_size, data);
+  }
+}
+
 static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt, int w, int h,
                                       int border, int image_size, const void *data) {
   if (!real_compressed)
@@ -358,8 +417,14 @@ static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt,
                     const void *))resolve_real("glTexImage2D", &my_glTexImage2D);
   }
 
+  const int pvrtc_fmt = (ifmt >= 0x8C00u && ifmt <= 0x8C03u);
+  const int dxt_fmt = (ifmt >= 0x83F0u && ifmt <= 0x83F3u);
+  const int can_make_level = real_teximage2d && w > 0 && h > 0;
+  const int is_pvrtc = pvrtc_fmt && data && can_make_level;
+  const int is_dxt = dxt_fmt && data && can_make_level;
+
   /* PVRTC 1: 2BPP_RGB, 2BPP_RGBA, 4BPP_RGB, 4BPP_RGBA. */
-  if (ifmt >= 0x8C00u && ifmt <= 0x8C03u && data && w > 0 && h > 0 && real_teximage2d) {
+  if (is_pvrtc) {
     int two = (ifmt == 0x8C01u || ifmt == 0x8C03u);
     /* The data size decides the real block size when the engine mislabels a
      * level (it names this game's 4 bpp data with the 4 bpp formats, but the
@@ -372,9 +437,11 @@ static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt,
       else if (image_size == nb4 && image_size != nb2)
         two = 0;
     }
+    const size_t need = compressed_level_bytes(ifmt, w, h);
+    const size_t have = image_size > 0 ? (size_t)image_size : need;
     uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
-    if (rgba && schp_pvrtc_decode((const uint8_t *)data, (size_t)(image_size > 0 ? image_size : 0),
-                                  w, h, two, rgba) == 0) {
+    if (rgba && have >= need &&
+        schp_pvrtc_decode((const uint8_t *)data, have, w, h, two, rgba) == 0) {
       real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, rgba);
       if (s_pvrtc_count++ < 4)
         debugPrintf("[gl] PVRTC %dx%d level %d format 0x%x -> RGBA (%d bytes)\n", w, h, level, ifmt,
@@ -390,11 +457,34 @@ static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt,
    * front end has no S3TC at all -- the upload was rejected with
    * GL_INVALID_ENUM, the texture stayed unallocated, and sampling it returns
    * white, which is why every model was white. Decoded here like the PVRTC
-   * data was. */
-  if (ifmt >= 0x83F0u && ifmt <= 0x83F3u && data && w > 0 && h > 0 && real_teximage2d) {
+   * data was.
+   *
+   * The sprite path then does something the model path never showed: the
+   * engine uploads ONE LEVEL MORE than its size table has entries.
+   * NVHHDDSAllocData prepares `mipMapCount` level sizes and pointers
+   * (schp2_disasm.txt 0x407070, the loop over image+24), memset(0) over the
+   * 0x62c-byte image having left the rest zero (0x407028); LoadTextureFromDDSData
+   * then loops `i < image[24] + 1` (0x4066c6) before the glTexParameterf
+   * calls. So the last upload of every DDS in this data set -- the sprite
+   * sheets included, they carry a full 9- or 11-level chain -- is
+   *   glCompressedTexImage2D(GL_TEXTURE_2D, mipMapCount, 0x83f3,
+   *                          w=1, h=1, border=0, imageSize=0, data=NULL).
+   * Requiring `data` here made that upload fall through to Mesa with an S3TC
+   * internal format, which raised GL_INVALID_ENUM; NvCreateTextureFromDDSEx
+   * checks glGetError after the uploads (0x40648e / 0x4064f4), so it logged
+   * "NvCreateTextureFromDDSEx error -" and freed the image for every DDS
+   * texture the game made. The level itself is still allocated: it is the
+   * zeroed tail of the image, i.e. "no payload for this level".
+   *
+   * Both shapes are handled without ever handing an S3TC/PVRTC internal format
+   * to Mesa: a payload decodes (its size computed from the format when the
+   * engine gives none), and no payload leaves a zeroed RGBA level. */
+  if (is_dxt) {
+    const size_t need = compressed_level_bytes((unsigned)ifmt, w, h);
+    const size_t have = image_size > 0 ? (size_t)image_size : need;
     uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
-    if (rgba && schp_dxt_decode((const uint8_t *)data, (size_t)(image_size > 0 ? image_size : 0),
-                                w, h, (int)ifmt, rgba) == 0) {
+    if (rgba && have >= need &&
+        schp_dxt_decode((const uint8_t *)data, have, w, h, (int)ifmt, rgba) == 0) {
       real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, rgba);
       if (s_dxt_count++ < 4)
         debugPrintf("[gl] DXT 0x%x %dx%d level %d -> RGBA (%d bytes)\n", ifmt, w, h, level,
@@ -403,22 +493,46 @@ static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt,
       return;
     }
     free(rgba);
+    if (have < need)
+      log_unhandled("DXT level shorter than its format", ifmt, level, w, h, border, image_size,
+                    data);
+  }
+  /* Every level of a format served here gets a legal RGBA image, payload or
+   * not: a compressed internal format must not reach Mesa, and a missing level
+   * must not leave the chain incomplete. */
+  if ((dxt_fmt || pvrtc_fmt) && can_make_level) {
+    if (upload_empty_level(target, level, w, h, border)) {
+      if (s_comp_empty++ < 8)
+        debugPrintf("[gl] fmt 0x%x level %d %dx%d border %d imageSize %d data %p: no payload -> "
+                    "empty RGBA level\n",
+                    ifmt, level, w, h, border, image_size, data);
+    } else {
+      log_unhandled("compressed level could not be decoded or allocated", ifmt, level, w, h, border,
+                    image_size, data);
+    }
+    return;
+  }
+  if (dxt_fmt || pvrtc_fmt) {
+    /* No way to make a legal RGBA level here (no glTexImage2D behind the call,
+     * or a degenerate size): drop it rather than hand Mesa a format it does
+     * not have, which is the GL_INVALID_ENUM this branch exists to prevent. */
+    log_unhandled("compressed level dropped (no usable level size)", ifmt, level, w, h, border,
+                  image_size, data);
+    return;
   }
   if (real_compressed) {
+    log_unhandled("compressed format not decoded here", ifmt, level, w, h, border, image_size, data);
     real_compressed(target, level, ifmt, w, h, border, image_size, data);
     return;
   }
   /* No driver support and no decoder for it: leave a legal empty texture
    * instead of an unallocated one the engine will sample. */
-  if (real_teximage2d && w > 0 && h > 0) {
-    void *zero = calloc((size_t)w * (size_t)h * 4u, 1);
-    if (zero) {
-      real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, zero);
-      free(zero);
-    }
+  if (upload_empty_level(target, level, w, h, border)) {
+    log_unhandled("compressed format with no decoder and no driver support", ifmt, level, w, h,
+                  border, image_size, data);
+    return;
   }
-  if (s_pvrtc_count++ < 8)
-    debugPrintf("[gl] compressed fmt 0x%x %dx%d: no decoder, empty RGBA uploaded\n", ifmt, w, h);
+  log_unhandled("compressed level dropped", ifmt, level, w, h, border, image_size, data);
 }
 
 /* The engine hands its lights colours far above 1 (a colour multiplied by an
@@ -451,6 +565,126 @@ static void my_glLightfv(unsigned light, unsigned pname, const float *params) {
     return;
   }
   real_lightfv(light, pname, params);
+}
+
+/* ------------------------------------------------------- the 2D (UI) pass
+ * What the port does for the menu/HUD pass is only what it does for the 3D
+ * one: its textures exist (the DXT branch above), its viewport and scissor are
+ * scaled like the 3D pass's, and GL_COMBINE never reaches Mesa (schp_gl_oes.c).
+ * Everything else the 2D pass sets itself, through entry points this file does
+ * not wrap: it is a fixed-function 2D blit, an ortho projection plus
+ * client-array quads. From work/schp2_disasm.txt:
+ *
+ *   irr::video::CCommonGLDriver::draw2DImage   0x3fb9e0 / 0x3fbb04
+ *   Graphics2D::BeginRendering                  0x49ddb0 -> glMatrixMode,
+ *        glPushMatrix, glLoadIdentity, glViewport, glOrthox, glTranslatef,
+ *        glRotatef, glDisable, glEnable, glEnableClientState, glBlendFunc
+ *   Graphics2D::DrawTexture                     0x49d554 -> glEnableClientState,
+ *        glColor4f, glBindTexture, glTexCoordPointer, glVertexPointer,
+ *        glDrawArrays(GL_TRIANGLE_STRIP)
+ *   Graphics2D::Flush                          0x49da58 -> glVertexPointer,
+ *        glColorPointer, glTexCoordPointer, glDrawElements
+ *   CSprite::PaintFrame / PaintModule          0x3be4a8 / 0x3be92c -> the
+ *        sprite quad geometry handed to the driver's 2D draw
+ *
+ * If the UI still does not appear while the sprites load cleanly, measure
+ * instead of guessing: the first two draw calls that follow a 2D ortho are
+ * logged with the state the 2D pass is using -- matrices, viewport, blend,
+ * texture env, client arrays and bound texture -- once the engine has set them
+ * up and is drawing. */
+static void (*real_orthox)(int, int, int, int, int, int);
+static void (*real_drawarrays)(unsigned, int, int);
+static unsigned s_orthox_seen, s_ui_dumps;
+
+static void gl_get_ints(unsigned pname, int *out, int n) {
+  typedef void (*get_int_fn)(unsigned, int *);
+  get_int_fn f = (get_int_fn)dcr_gl_lookup("glGetIntegerv");
+  for (int i = 0; i < n; i++)
+    out[i] = -1;
+  if (f)
+    f(pname, out);
+}
+
+static int gl_get_int(unsigned pname) {
+  int v = -1;
+  gl_get_ints(pname, &v, 1);
+  return v;
+}
+
+static void gl_get_mat(unsigned pname, float out[16]) {
+  typedef void (*get_float_fn)(unsigned, float *);
+  get_float_fn f = (get_float_fn)dcr_gl_lookup("glGetFloatv");
+  for (int i = 0; i < 16; i++)
+    out[i] = 0.0f;
+  if (f)
+    f(pname, out);
+}
+
+static void ui_state_dump(unsigned mode, int first, int count) {
+  typedef void (*get_tex_env_fn)(unsigned, unsigned, int *);
+  get_tex_env_fn get_env = (get_tex_env_fn)dcr_gl_lookup("glGetTexEnviv");
+  int vp[4], env = -1;
+  float proj[16], mv[16];
+  gl_get_ints(0x0BA2 /*GL_VIEWPORT*/, vp, 4);
+  if (get_env)
+    get_env(0x2300 /*GL_TEXTURE_ENV*/, 0x2200 /*GL_TEXTURE_ENV_MODE*/, &env);
+  gl_get_mat(0x0BA7 /*GL_PROJECTION_MATRIX*/, proj);
+  gl_get_mat(0x0BA6 /*GL_MODELVIEW_MATRIX*/, mv);
+  debugPrintf("[ui] draw mode 0x%x first %d count %d, fbo %u: viewport %d,%d %dx%d\n", mode, first,
+              count, g_fbo, vp[0], vp[1], vp[2], vp[3]);
+  debugPrintf("[ui]   blend %d (src 0x%x dst 0x%x), depth test %d, scissor %d, texture2d %d, "
+              "binding %d, texenv mode 0x%x\n",
+              gl_get_int(0x0BE2), gl_get_int(0x0BE1), gl_get_int(0x0BE0), gl_get_int(0x0B71),
+              gl_get_int(0x0C11), gl_get_int(0x0DE1), gl_get_int(0x8069), env);
+  debugPrintf("[ui]   client arrays: vertex %d, texcoord %d, color %d\n", gl_get_int(0x8074),
+              gl_get_int(0x8078), gl_get_int(0x8076));
+  debugPrintf("[ui]   projection row0 %.3f %.3f %.3f %.3f | row3 %.3f %.3f %.3f %.3f\n",
+              (double)proj[0], (double)proj[4], (double)proj[8], (double)proj[12],
+              (double)proj[3], (double)proj[7], (double)proj[11], (double)proj[15]);
+  debugPrintf("[ui]   modelview  row0 %.3f %.3f %.3f %.3f | row3 %.3f %.3f %.3f %.3f\n",
+              (double)mv[0], (double)mv[4], (double)mv[8], (double)mv[12], (double)mv[3],
+              (double)mv[7], (double)mv[11], (double)mv[15]);
+  /* A query the driver dislikes must not be left pending for the engine's own
+   * glGetError checks to trip over. */
+  {
+    typedef unsigned (*get_err_fn)(void);
+    get_err_fn get_err = (get_err_fn)dcr_gl_lookup("glGetError");
+    if (get_err)
+      get_err();
+  }
+}
+
+static void my_glOrthox(int l, int r, int b, int t, int n, int f) {
+  if (!real_orthox) {
+    dcr_gl_lookup("glOrthox");
+    if (!real_orthox)
+      real_orthox = (void (*)(int, int, int, int, int, int))resolve_real("glOrthox", &my_glOrthox);
+  }
+  if (real_orthox)
+    real_orthox(l, r, b, t, n, f);
+  {
+    static unsigned logged;
+    if (logged++ < 3)
+      debugPrintf("[gl] glOrthox(%d, %d, %d, %d, %d, %d) -- a 2D pass\n", l, r, b, t, n, f);
+  }
+  if (s_orthox_seen < 4)
+    s_orthox_seen++;
+}
+
+static void my_glDrawArrays(unsigned mode, int first, int count) {
+  if (!real_drawarrays) {
+    dcr_gl_lookup("glDrawArrays");
+    if (!real_drawarrays)
+      real_drawarrays = (void (*)(unsigned, int, int))resolve_real("glDrawArrays", &my_glDrawArrays);
+  }
+  if (real_drawarrays)
+    real_drawarrays(mode, first, count);
+  /* Two dumps, and only after a 2D ortho has been set up: one look at what the
+   * UI pass actually draws with, then silence. */
+  if (s_orthox_seen && s_ui_dumps < 2) {
+    s_ui_dumps++;
+    ui_state_dump(mode, first, count);
+  }
 }
 
 uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
@@ -486,6 +720,16 @@ uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
     if (!real_lightfv && real)
       real_lightfv = (void (*)(unsigned, unsigned, const float *))real;
     return (uintptr_t)&my_glLightfv;
+  }
+  if (!strcmp(name, "glOrthox")) {
+    if (!real_orthox && real)
+      real_orthox = (void (*)(int, int, int, int, int, int))real;
+    return (uintptr_t)&my_glOrthox;
+  }
+  if (!strcmp(name, "glDrawArrays")) {
+    if (!real_drawarrays && real)
+      real_drawarrays = (void (*)(unsigned, int, int))real;
+    return (uintptr_t)&my_glDrawArrays;
   }
   return schp_gl_wrap_es1(name, real);
 }

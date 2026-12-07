@@ -15,6 +15,17 @@
  * per-pixel indices; the alpha half is either 4-bit explicit alpha (DXT3) or
  * two 8-bit endpoints plus 3-bit per-pixel indices (DXT5). Written from the
  * format's description. MIT.
+ *
+ * Two robustness rules, both learned from the sprite path (2026-12-07):
+ *
+ *   - A level's size follows from the format and the dimensions, so src_len 0
+ *     (a caller without a size) is decoded as the level's own size rather than
+ *     rejected. The engine uploads one level more than its size table holds --
+ *     `mipCount + 1` uploads over `mipCount` entries (schp2_disasm.txt,
+ *     LoadTextureFromDDSData 0x4066c6 vs NVHHDDSAllocData 0x407070) -- so the
+ *     last upload of every DDS in this data set has imageSize 0 and data NULL;
+ *     a non-NULL pointer with size 0 must still decode.
+ *   - A short-but-nonzero length is a real error and still fails.
  */
 #include <stdint.h>
 #include <string.h>
@@ -85,6 +96,19 @@ static void alpha_dxt5(const uint8_t *p, uint8_t a[16]) {
     a[i] = table[(bits >> (3 * i)) & 7u];
 }
 
+/* The number of bytes one level of `ifmt` at w x h occupies: the block count
+ * S3TC defines, on 4x4 blocks of 8 (DXT1) or 16 (DXT3/DXT5) bytes. A level of
+ * the engine's data is always exactly this, which is why a caller that has no
+ * size (imageSize 0) can still be served: the geometry alone decides it. */
+size_t schp_dxt_level_bytes(int ifmt, int w, int h) {
+  const int dxt1 = (ifmt == 0x83F0 || ifmt == 0x83F1);
+  const int dxt3 = (ifmt == 0x83F2);
+  const int dxt5 = (ifmt == 0x83F3);
+  if ((!dxt1 && !dxt3 && !dxt5) || w <= 0 || h <= 0)
+    return 0;
+  return (size_t)((w + 3) / 4) * (size_t)((h + 3) / 4) * (dxt1 ? 8u : 16u);
+}
+
 int schp_dxt_decode(const uint8_t *src, size_t src_len, int w, int h, int ifmt,
                     uint8_t *dst) {
   const int dxt1 = (ifmt == 0x83F0 || ifmt == 0x83F1); /* RGB/RGBA DXT1 */
@@ -95,7 +119,12 @@ int schp_dxt_decode(const uint8_t *src, size_t src_len, int w, int h, int ifmt,
 
   const int bw = (w + 3) / 4, bh = (h + 3) / 4;
   const size_t block = dxt1 ? 8u : 16u;
-  if (src_len < (size_t)bw * (size_t)bh * block)
+  const size_t need = (size_t)bw * (size_t)bh * block;
+  /* src_len 0 means "the caller has no size for this level", not "no data":
+   * the engine's size table is one entry shorter than the number of levels it
+   * uploads (see the top of schp_gl.c's DXT branch), and a level's byte count
+   * is fixed by the format. Any other short length is a real error. */
+  if (src_len != 0 && src_len < need)
     return -1;
 
   for (int by = 0; by < bh; by++) {

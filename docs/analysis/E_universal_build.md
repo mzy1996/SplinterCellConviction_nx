@@ -374,3 +374,143 @@ Two defects were found and fixed on the way, both provable from the same disasse
 * **`s_finger[8]` overflow.** The button table numbers slots `3 + i` for six buttons,
   i.e. 3..8, so `finger_down(8, ...)` wrote 16 bytes past an 8-element array. The array
   is now 10 and `finger_down/move/up` bound-check the slot.
+
+### 6.3 The sprite/UI textures: the DDS loader uploads one level past its own size table
+
+The 6.1 fix decoded DXT correctly but did not make the UI appear, and the next log showed
+why: **every** DDS texture creation still failed, sprite sheet or model alike --
+
+```
+[game] if(GetSprMgr()->LoadSprite()
+[stdout] DEBUG(Log): NVHHDDSLoad - NVHHDDSLoad file: font_message.tga
+[gl] DXT 0x83f3 256x256 level 0 -> RGBA (65536 bytes)      # levels 0..3 decode
+...                                                         # (the log caps at 4)
+[gl] error 1 (context 1): GL_INVALID_ENUM in glCompressedTexImage2D(internalFormat=GL_COMPRESSED_RGBA_S3TC_DXT5_EXT)
+[stdout] ERROR(Log): NvCreateTextureFromDDSEx error -
+```
+
+One GL error and one `NvCreateTextureFromDDSEx error` per texture, then the next texture:
+`font_message.tga`, `loading_background_pvrtc.tga`, `loading_lines.tga`, `ubisoft.tga`,
+`buttons_interface.tga`, ... and 32+ more, including the models' `malta_*`, `weapon_*` and
+`guard_*` textures. So it was never sprite-specific: the last upload of *every* DDS in this
+data set bypassed the decoder.
+
+**The call.** `LoadTextureFromDDSData` (`0x406630`) is the only DDS upload site (the other
+two `glCompressedTexImage2D@plt` callers, `0x4059ea` in `CCommonGLTexture::copyTexture` and
+`0x406160` in `loadPVRTexture`, are the copy and PVRTC paths). At `0x40665c..0x40667a` it
+sets up exactly:
+
+| arg | register | value | source |
+|---|---|---|---|
+| target | r0 | `0x0de1` `GL_TEXTURE_2D` | literal `0x40671c` |
+| level | r1 | `i` | `r4` |
+| internalformat | r2 | `image[0x20]` | DDS FourCC: `0x83f0..0x83f3` |
+| width | r3 | `image[0]` | DDS `dwWidth`, halved per level |
+| height | [sp] | `image[4]` | DDS `dwHeight`, halved per level |
+| border | [sp+4] | 0 | `r9` |
+| imageSize | [sp+8] | `image[0x1ac + 4*i]` | the per-level size table |
+| data | [sp+12] | `image[0x2c + 4*i]` | the per-level pointer table |
+
+The image is `NVHHDDSAlloc` (`0x407018`): `operator new(0x62c)` then `memset(0, 0x62c)`,
+i.e. **1580 zeroed bytes**. `NVHHDDSAllocData` (`0x407038`) then fills exactly
+`image[0x18]` entries -- the loop count is `ldr r1,[r5,#24]; mov ip,r1` at `0x407070` --
+three parallel 96-entry arrays: sizes at `+0x1ac`, widths at `+0x32c`, heights at `+0x4ac`,
+a data pointer per entry at `+0x2c` (each `ptr[i+1] = ptr[i] + size[i]`, `0x407126`), and
+the size itself is the block count of the format:
+
+```
+40709c  adds r5, r1, #3 ; asrs r6, r7, #2      ; blocks_y = (h+3)/4
+4070a4  adds r5, r2, #3 ; asrs r5, r5, #2      ; blocks_x = (w+3)/4
+4070b4  muls r5, r6                            ; blocks
+4070b8  ldr  r6, [r8, #32]                     ; internalformat
+4070b8  cmp  fp, r9 (0x83f1) ; movs r7,#8 / #16 ; DXT1 8 B/block, else 16
+4070c2  muls r7, r5 ; str r7, [r3]             ; sizes[i] = blocks * block
+```
+
+`LoadTextureFromDDSData` then uploads `image[0x18] + 1` levels: `ldr r3,[r6,#24]; adds
+r3,#1; mov sl,r3` at `0x4066c6..0x4066ca`, loop bound at `0x406692` (`cmp r4,sl`). One more
+than the table holds. So for `font_message.tga` (256x256, `dwMipMapCount` 9, payload 87 408 B
+= exactly 9 levels) the ten uploads are
+
+```
+level 0..8   256x256 .. 1x1   imageSize 65536..16   data = real level
+level 9          1x1          imageSize 0            data = NULL      <- the failing one
+```
+
+`image[0x18]` is `dwMipMapCount` straight from the DDS header (`0x406a44: ldr r5,[r5,#24];
+str r5,[r4,#24]`), so the extra level is systematic: `NVHHDDSAllocData` only built `mipCount`
+entries and the memset left entry `mipCount` as size 0 / pointer NULL. On a phone driver that
+upload is a legal "allocate this level, no payload" and the texture is fine; on Mesa the S3TC
+internal format is checked first.
+
+**Why it bypassed the decoder.** The DXT branch's guard was
+`ifmt in 0x83F0..0x83F3 && data && w > 0 && h > 0 && real_teximage2d`. `data == NULL` fails
+it, so the call fell through to `real_compressed(...)` with `internalformat = 0x83f3`; Mesa's
+GLES 1 front end raised `GL_INVALID_ENUM`. `NvCreateTextureFromDDSEx` checks
+`glGetError()` *after* the uploads (`0x4064f4`) and takes its error path (`0x4064ba`:
+`Log("NvCreateTextureFromDDSEx error - ")`, `NVHHDDSFree`) for any error, so each texture was
+reported failed even though levels 0..N-1 had uploaded.
+
+**Host proof** (`work/spr_proof.c`, built with the host gcc against the real
+`source/schp_dxt.c`; entries extracted from `gameloft/games/SCHP/data/sprites.pack` with
+`zipfile`). The entry used for the record is **`font_message.tga`** (256x256, DXT5, mips 9,
+87 536 B). The program rebuilds the engine's table exactly as above and runs the decoder over
+every upload:
+
+```
+font_message.tga: 87536 bytes, 256x256, mips=9, fourcc=DXT5 -> ifmt 0x83f3
+engine table: 9 level(s), 87408 bytes used of 87408 payload (exact)
+  level  0  256x256  imageSize=65536  data=ptr  decode=0 bytes=65536  fnv=a989b5b13f42abac
+  level  4   16x16   imageSize=256    data=ptr  decode=0 bytes=256    fnv=45f3a8491eb85e0f
+  ...
+  level  8    1x1    imageSize=16     data=ptr  decode=0 bytes=16     fnv=4458bf6428566f54
+  level  9    1x1    imageSize=0      data=NULL  no payload  | old: MESA (0x83f3!)  new: empty RGBA level
+summary: 9 decoded, 0 decoded-empty, 1 without payload (uploads=10, levels in file=9)
+         uploads the OLD wrapper forwarded to Mesa with an S3TC format: 1
+         uploads the NEW wrapper sends to Mesa with an S3TC format:    0 (1 empty RGBA levels)
+```
+
+The decode is not empty and not a placeholder: `work/dxt5_check.py` is a second, independent
+DXT5 decoder (written from the format, not a port of the C), and it reproduces the C decoder's
+FNV-1a hash of the RGBA output exactly -- level 0 `a989b5b13f42abac`, level 4
+`45f3a8491eb85e0f` (and `loading_lines.tga` level 0 `00e064c2e80e0558`, 256x32 DXT5). The
+other sprite sheets show the same shape: `loading_lines.tga` 256x32/9 mips, `font_3D.tga`
+1024x128/11, `buttons_interface.tga`, `ubisoft.tga` and `logo_main_menu_PVRTC.tga`
+1024x1024/1024x256 at 11 mips -- full chains, so a normal mip filter wants the level the
+engine leaves empty.
+
+**Fix** (`source/schp_gl.c`, `source/schp_dxt.c`):
+
+* `my_glCompressedTexImage2D` treats the two families it serves (S3TC `0x83F0..0x83F3`,
+  PVRTC `0x8C00..0x8C03`) by *format*, not by whether a payload came with the call. The byte
+  count of a level is computed from the format and the dimensions
+  (`compressed_level_bytes`), so `imageSize == 0` with a real pointer decodes too.
+* When there is no payload (`data == NULL`) or the size is short, the level is uploaded as a
+  zeroed RGBA image of the same dimensions (`upload_empty_level`): the mip chain stays
+  complete, the sample is transparent black, and -- the point -- **no compressed internal
+  format is ever handed to Mesa**. A pending `GL_INVALID_ENUM` cannot leak into the engine's
+  own `glGetError` checks either.
+* `schp_dxt_decode` now reads `src_len == 0` as "the caller has no size" and decodes the
+  level's own size (`schp_dxt_level_bytes`), while any short *non-zero* length is still an
+  error.
+* Anything still unserved is logged once with every argument, so the next log names it:
+  `[gl] <what>: fmt 0x.. level .. WxH border .. imageSize .. data ..`; a level that becomes an
+  empty RGBA image is logged as `[gl] fmt 0x.. level ..: no payload -> empty RGBA level`
+  (first 8).
+
+**The 2D path, if it still does not show.** The port transforms nothing the UI pass does
+except viewport/scissor scaling and `GL_COMBINE` -> `GL_MODULATE`; the UI draws itself with
+ES 1 fixed function, all through entry points the port does not wrap
+(`work/schp2_disasm.txt`): `Graphics2D::BeginRendering` `0x49ddb0` (glMatrixMode,
+glPushMatrix, glLoadIdentity, glViewport, **glOrthox**, glTranslatef, glRotatef, glDisable,
+glEnable, glEnableClientState, glBlendFunc), `Graphics2D::DrawTexture` `0x49d554`
+(glEnableClientState, glColor4f, glBindTexture, glTexCoordPointer, glVertexPointer,
+glDrawArrays) and `Graphics2D::Flush` `0x49da58` (glVertexPointer, glColorPointer,
+glTexCoordPointer, glDrawElements); `CSprite::PaintFrame`/`PaintModule`
+(`0x3be4a8`/`0x3be92c`) only build the quad. So the next run measures instead of guessing:
+`glOrthox` and `glDrawArrays` are now wrapped for one diagnostic only, and the first two draws
+after a 2D ortho log `[ui]` lines with the matrices, viewport, fbo, blend, depth/scissor/
+texture state, texenv mode, client arrays and bound texture. Those lines, plus whether the
+`[gl] DXT` counter now runs without a single `GL_INVALID_ENUM`, are the measurement that
+separates "textures" from "draw state" -- neither is claimed here: this build was verified by
+compiling and packaging it, not by running it on hardware.
