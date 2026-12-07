@@ -67,11 +67,21 @@ static u64 s_prev;
 
 /* ------------------------------------------------------------ synthetic touches
  * A finger here is a pointer id the engine has seen pressed and not yet
- * released. The panel's own touches use ids from 32 up, the synthetic ones
- * 1..7, so they cannot collide. */
+ * released. The id is the finger's own slot, i.e. the 0-based pointer id
+ * Android's MotionEvent would have carried and the Java layer passed straight
+ * through, because the engine treats 0 and 1 specially: TouchScreenWin32::
+ * OnEvent (0x3b95b0) keeps two statics, isDown0 and isDown1, that it sets only
+ * from [event+4] == 0 (0x3b96ea) and == 1 (0x3b96f4), and its EMIE_MOUSE_MOVED
+ * arm discards the event outright when neither is set (0x3b964e). Handing out
+ * ids from 1 up instead -- which is what the port used to do -- put every
+ * synthetic *stick drag* outside that pair, so the engine saw the press and
+ * threw the movement away. Slot 8 is the highest the button table below uses,
+ * well inside the 20-entry pad table the id indexes.
+ * The array is ten entries for those nine slots. */
+#define FINGER_MAX 10
 static struct {
   int down, id, x, y;
-} s_finger[8];
+} s_finger[FINGER_MAX];
 
 #define FINGER_STICK 1
 #define FINGER_LOOK 2
@@ -89,7 +99,11 @@ static int touch_flip_h(void) {
  * clicks on a matched down/up pair never sees one if the port passes the
  * natural order, which is exactly why the menus ignored every touch on the
  * first hardware run: our press was delivered as the button *up*. The port
- * keeps its own convention (0 press, 1 release, 2 drag) and swaps here. */
+ * keeps its own convention (0 press, 1 release, 2 drag) and swaps here.
+ * The universal build's appOnTouch (0x2cc014) maps them the same way round --
+ * 0 -> 3 (LEFT_UP) at 0x2cc028, 1 -> 0 (PRESSED_DOWN) at 0x2cc054, 2 -> 6
+ * (MOUSE_MOVED) at 0x2cc04a, all into [sp+20] -- so this swap stays as it is;
+ * inverting it for 3.0.4 would put the button up where it belongs. */
 static int engine_action(int type) {
   if (type == 0)
     return 1; /* press   -> EMIE_LMOUSE_PRESSED_DOWN */
@@ -127,10 +141,10 @@ static void touch_send(int id, int type, int x, int y) {
 }
 
 static void finger_down(int slot, int x, int y) {
-  if (s_finger[slot].down)
+  if (slot < 0 || slot >= FINGER_MAX || s_finger[slot].down)
     return;
   s_finger[slot].down = 1;
-  s_finger[slot].id = slot + 1;
+  s_finger[slot].id = slot;
   s_finger[slot].x = x;
   s_finger[slot].y = y;
   /* A mouse-style UI tracks the cursor from move events and clicks where the
@@ -140,7 +154,7 @@ static void finger_down(int slot, int x, int y) {
 }
 
 static void finger_move(int slot, int x, int y) {
-  if (!s_finger[slot].down)
+  if (slot < 0 || slot >= FINGER_MAX || !s_finger[slot].down)
     return;
   if (x == s_finger[slot].x && y == s_finger[slot].y)
     return;
@@ -150,7 +164,7 @@ static void finger_move(int slot, int x, int y) {
 }
 
 static void finger_up(int slot) {
-  if (!s_finger[slot].down)
+  if (slot < 0 || slot >= FINGER_MAX || !s_finger[slot].down)
     return;
   s_finger[slot].down = 0;
   touch_send(s_finger[slot].id, 1, s_finger[slot].x, s_finger[slot].y);
@@ -363,7 +377,7 @@ void schp_input_poll(void) {
 }
 
 void schp_input_shutdown(void) {
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < FINGER_MAX; i++)
     finger_up(i);
   s_ready = 0;
 }

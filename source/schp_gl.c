@@ -20,10 +20,12 @@
  *   2. The OES framebuffer entry points. Mesa's AArch32 ES 1 front end does
  *      not export the gl*OES names this engine imports; each one is served by
  *      its core equivalent (schp_gl_oes.c has the table).
- *   3. glCompressedTexImage2D. The data set is uncompressed (the .tga entries
- *      inside the .pack ZIPs are plainly 24/32 bpp), so the engine's other
- *      texture path is glTexImage2D; anything that does arrive compressed is
- *      decoded or replaced by an empty RGBA image rather than left to fail.
+ *   3. glCompressedTexImage2D. The texture payloads are compressed, and which
+ *      codec depends on the data set: PVRTC (2/4 bpp, the old Xperia Play data)
+ *      or S3TC/DXT1/3/5 (the universal build's DDS textures). Mesa serves
+ *      neither, so both are decoded to RGBA8 here (schp_pvrtc.c, schp_dxt.c);
+ *      anything left over becomes an empty RGBA image rather than an
+ *      unallocated texture the engine would sample as white.
  *   4. GL_COMBINE, which ES 1 has only as an extension: replaced by
  *      GL_MODULATE (schp_gl_oes.c), as the sibling port of this engine
  *      family had to.
@@ -295,6 +297,9 @@ static void my_glBindFramebuffer(unsigned target, unsigned fb) {
  * MIT. */
 extern int schp_pvrtc_decode(const uint8_t *src, size_t src_len, int w, int h, int two_bpp,
                              uint8_t *dst);
+/* The universal build's data set is DDS/S3TC instead (schp_dxt.c). */
+extern int schp_dxt_decode(const uint8_t *src, size_t src_len, int w, int h, int ifmt,
+                           uint8_t *dst);
 
 #define GL_BGRA 0x80E1
 #define GL_RGB 0x1907
@@ -304,7 +309,7 @@ extern int schp_pvrtc_decode(const uint8_t *src, size_t src_len, int w, int h, i
 static void (*real_teximage2d)(unsigned, int, int, int, int, int, unsigned, unsigned,
                                const void *);
 static void (*real_compressed)(unsigned, int, unsigned, int, int, int, int, const void *);
-static unsigned s_pvrtc_count, s_bgra_count;
+static unsigned s_pvrtc_count, s_bgra_count, s_dxt_count;
 
 static void my_glTexImage2D(unsigned target, int level, int ifmt, int w, int h, int border,
                             unsigned fmt, unsigned type, const void *data) {
@@ -373,6 +378,26 @@ static void my_glCompressedTexImage2D(unsigned target, int level, unsigned ifmt,
       real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, rgba);
       if (s_pvrtc_count++ < 4)
         debugPrintf("[gl] PVRTC %dx%d level %d format 0x%x -> RGBA (%d bytes)\n", w, h, level, ifmt,
+                    image_size);
+      free(rgba);
+      return;
+    }
+    free(rgba);
+  }
+  /* S3TC/DXT 1/3/5: the data set this build ships is DDS ("DXT5" FourCC, see
+   * docs/analysis/E_universal_build.md). The engine's NVHHDDSLoad uploads it
+   * level by level with one of these four internal formats, and Mesa's GLES 1
+   * front end has no S3TC at all -- the upload was rejected with
+   * GL_INVALID_ENUM, the texture stayed unallocated, and sampling it returns
+   * white, which is why every model was white. Decoded here like the PVRTC
+   * data was. */
+  if (ifmt >= 0x83F0u && ifmt <= 0x83F3u && data && w > 0 && h > 0 && real_teximage2d) {
+    uint8_t *rgba = malloc((size_t)w * (size_t)h * 4u);
+    if (rgba && schp_dxt_decode((const uint8_t *)data, (size_t)(image_size > 0 ? image_size : 0),
+                                w, h, (int)ifmt, rgba) == 0) {
+      real_teximage2d(target, level, 0x1908, w, h, border, 0x1908, 0x1401, rgba);
+      if (s_dxt_count++ < 4)
+        debugPrintf("[gl] DXT 0x%x %dx%d level %d -> RGBA (%d bytes)\n", ifmt, w, h, level,
                     image_size);
       free(rgba);
       return;

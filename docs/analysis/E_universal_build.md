@@ -164,3 +164,213 @@ arguments the new engine ignores, so they are harmless as they stand.
 
 `SCHP` also renamed `LaunchGetGames(I)V` to `launchGetGames()V`; `schp_jni.c` still
 answers the old name, which the engine will simply never ask for.
+
+## 6. Input and textures
+
+Two live bugs on the switched base package. The texture one is proved and fixed; the
+input one is *not* the action mapping (that is byte-identical to 3.2.2) and is still
+open — the evidence is below so the next run does not re-derive it.
+
+Aids used: `work/schp2_disasm.txt` (`arm-none-eabi-objdump -d`) and
+`work/schp2_nm.txt` (`nm -C --defined-only`) of `work/apk2/lib/armeabi/libschp.so`;
+the pack contents with `python -c "import zipfile; ..."`; the runtime log
+`debug.log`.
+
+### 6.1 Textures: the data set is DDS/DXT5, and Mesa has no S3TC
+
+The last run's log says, 32 times (the error logger's cap):
+
+```
+[gl] error 1 (context 1): GL_INVALID_ENUM in glCompressedTexImage2D(internalFormat=GL_COMPRESSED_RGBA_S3TC_DXT5_EXT)
+```
+
+and not one `[gl] BGRA` or `[gl] PVRTC ... -> RGBA` line, i.e. the uncompressed-TGA path
+and the PVRTC path both went unused on this data set. The reason is in the packs:
+
+```
+$ python work/scan_dds.py            # every .tga entry of every .pack
+total texture entries: 1070
+=== pixel format ===
+  DXT5 (0x35545844)        1070
+=== mip count ===  3:1  4:5  5:5  6:9  7:104  8:322  9:348  10:221  11:55
+=== top dimensions === 256x256:336  128x128:321  512x512:210  64x64:103  1024x1024:42 ...
+```
+
+Every file still *named* `.tga` is a **DDS**: magic `44 44 53 20` (`"DDS "`), `dwSize`
+`0x7c`, `DDS_PIXELFORMAT.dwFlags = 0x4` (`DDPF_FOURCC`), `dwFourCC = 0x35545844` =
+`"DXT5"`. So the universal build's data set is S3TC throughout; the TGA/PVRTC census in
+`C_data_formats.md` §0/§2 describes the **3.2.2** assets and no longer applies.
+
+The engine's DDS path is `LoadTextureFromDDSData(unsigned, int, NVHHDDSImage const*,
+unsigned char)` at `0x406630` (also seen as
+`_ZL22LoadTextureFromDDSDatajiPK12NVHHDDSImageh`), reached from `NVHHDDSLoad` — which
+the engine prints itself: `DEBUG(Log): NVHHDDSLoad - NVHHDDSLoad file:
+loading_background_pvrtc.tga`. It uploads **one level per call**, in a loop
+(`0x406696..0x406694`: `r7 = width`, `r8 = height`, both halved at `0x406682`/`0x40668a`;
+`r4` = level, `r5 += 4` walking the per-level arrays):
+
+```
+406664  movs r1, #0xd6 ; lsls r1, #1              ; 0x1ac = &image->levelSize[0]
+406666  ldr  r2, [r6, #32]                        ; internalformat = image->[0x20]
+40666c  adds r3, r5, r1 ; ldr r3, [r3]            ; arg7 imageSize = image->[0x1ac + 4*i]
+406674  ldr  r3, [r5, #44] ; str r3, [sp, #12]     ; arg8 data       = image->[0x2c  + 4*i]
+40667a  blx  glCompressedTexImage2D@plt           ; (target, level, ifmt, w, h, 0, size, data)
+```
+
+so the call is `glCompressedTexImage2D(target, level, internalformat, w, h, 0,
+levelSize, levelData)` with `internalformat` taken straight from the DDS header. The
+four values that field can hold are the literals at `0x406bf8`/`0x406c0c`/`0x406c10`
+(and again at `0x406fe0`, `0x407188`, `0x407964..0x40796c`, `0x407cb8`):
+
+| literal | GL name | where |
+|---|---|---|
+| `0x83f0` | `GL_COMPRESSED_RGB_S3TC_DXT1_EXT` | `0x405730` |
+| `0x83f1` | `GL_COMPRESSED_RGBA_S3TC_DXT1_EXT` | `0x405734`, `0x406bf8` |
+| `0x83f2` | `GL_COMPRESSED_RGBA_S3TC_DXT3_EXT` | `0x405738`, `0x406c0c` |
+| `0x83f3` | `GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` | `0x405714`, `0x406c10` |
+
+`0x83f3` is the one this data set produces (all 1070 are DXT5). PVRTC is still compiled
+in (`0x8c00..0x8c03` literals; `irr::video::(anonymous namespace)::loadPVRTexture` at
+`0x405ffc`) but never reached.
+
+**Why the models were white.** `source/schp_gl.c`'s `glCompressedTexImage2D` wrapper
+only decoded PVRTC (`0x8C00..0x8C03`) and forwarded everything else to the driver. Mesa's
+`OpenGL ES-CM 1.1` front end (log: `nouveau | NV120 | OpenGL ES-CM 1.1 Mesa 20.1.0-rc3`)
+has no S3TC in ES 1, so each upload raised `GL_INVALID_ENUM` and **the texture object was
+never allocated**; sampling it returns `(1,1,1,1)`, which is white geometry. 32 of them
+were logged before the logger capped itself, i.e. it is not a handful of textures — it is
+the whole model set.
+
+**Fix.** `source/schp_dxt.c` decodes `0x83F0..0x83F3` (DXT1 3- and 4-colour modes, DXT3
+explicit alpha, DXT5 interpolated alpha) to RGBA8; `my_glCompressedTexImage2D` routes
+those four formats through it and uploads the result with `glTexImage2D`, exactly as the
+PVRTC branch already did, and logs the first four
+(`[gl] DXT 0x83f3 256x256 level 0 -> RGBA (...)`). Checked on the host against a real
+texture -- `textures_bin/0998_smoke.tga` of `entities.pack` (128x128, 21 872 B, DXT5)
+decodes to a smoke puff with soft alpha: mean 35.3/34.6/31.3, alpha 0..191, 14 626 of
+16 384 pixels differing (a white texture would be 255/255/255 and one colour).
+
+What the port does **not** need to add for this path (the engine's own import list,
+`nm -D --undefined-only`, answers the question directly): `glTexEnvx` and `glTexEnviv`
+are **not imported at all** (only `glTexEnvi`, `glTexEnvf`, `glTexEnvfv`), so the missing
+ES 1 fixed-point variants cannot matter here; `glActiveTexture` (39 call sites) and
+`glClientActiveTexture` (10) are ES 1 core and Mesa serves them; `glTexSubImage2D` is
+imported with exactly one call site (`0x405920`) and is never reached on this data set
+(the log has no `GL_BGRA` upload at all), so its missing BGRA swizzle is latent, not live.
+
+### 6.2 Input: `appOnTouch` did *not* change, so the action mapping is not the bug
+
+`appOnTouch` is at `0x2cc014` in the new build and `0x131f38` in the old one. Both write
+the same SEvent fields and map the same way; the 3.0.4 body is (comments are the field
+each store lands in):
+
+```
+2cc014  push {r4, r5, lr}
+2cc018  sub  sp, #28                     ; SEvent on the stack
+2cc01c  cmp  r0, #1 ; beq 2cc054         ; action 1 -> the PRESSED_DOWN arm
+2cc020  cmp  r0, #2 ; beq 2cc04a         ; action 2 -> the MOUSE_MOVED arm
+2cc024  cmp  r0, #0 ; bne 2cc046         ; anything else: return, no event
+2cc028  movs r0, #1
+2cc02c  str  r0, [sp, #0]                ; [0x00] EventType = 1 (EET_MOUSE_INPUT_EVENT)
+2cc02e  movs r0, #3
+2cc030  str  r0, [r5, #20]               ; [0x14] mouse   = 3 (EMIE_LMOUSE_LEFT_UP)
+2cc032  str  r1, [r5, #8]                ; [0x08] X       = arg2
+2cc034  str  r3, [r5, #4]                ; [0x04] pointer = arg4
+2cc036  str  r2, [r5, #12]               ; [0x0c] Y       = arg3
+2cc038  ldr  r3, [pc, #36]               ; GOT slot 0x408 -> the IrrlichtDevice*
+2cc03c  ldr  r3, [r4, r3] ; ldr r0, [r3]
+2cc040  ldr  r3, [r0] ; ldr r3, [r3, #100]
+2cc044  blx  r3                          ; device->vtable[0x64](device, &event)
+```
+
+| action | 3.2.2 `appOnTouch` | 3.0.4 `appOnTouch` | SEvent `[+0x14]` |
+|---|---|---|---|
+| 0 | `131f50: add r0,#1 ; add r0,#2` -> 3 | `2cc02e: movs r0,#3` | `3` = `EMIE_LMOUSE_LEFT_UP` |
+| 1 | `131f5a: movs r0,#0` | `2cc058: movs r0,#0` | `0` = `EMIE_LMOUSE_PRESSED_DOWN` |
+| 2 | `131f62: add r0,#5` (1+5) | `2cc050: movs r0,#6` | `6` = `EMIE_MOUSE_MOVED` |
+
+**Identical.** `engine_action()` in `source/schp_input.c` already compensates correctly
+(press -> 1 -> `PRESSED_DOWN`, release -> 0 -> `LEFT_UP`); inverting it for 3.0.4 would
+break a working pair. The field layout is confirmed by the consumer,
+`TouchScreenWin32::OnEvent` (`0x3b95b0`), which requires `[+0] == 1`
+(`0x3b95e0`), stores `[+8]`/`[+12]` as the pixel (`0x3b95bc`/`0x3b95da`), reads the mouse
+code from `[+0x14]` (`0x3b95fc`: `cmp #3`, `cmp #6`, `cmp #0`) and uses `[+4]` as the
+pointer id (`0x3b960a`, `0x3b969c`).
+
+The event goes to the right object. `g_device`'s class is `irr::CIrrDeviceIPhoneOS`
+(vtable at `0x519e70` in the file, `00519e70 D vtable for irr::CIrrDeviceIPhoneOS` in
+`nm`), and its slot `+0x64` is `irr::CIrrDeviceStub::postEventFromUser`
+(`0x432074`, entry `0x00432075` at file offset `0x519edc`), with `setEventReceiver`
+(`0x4320c4`) at `+0x5c`:
+
+```
+ 519ed0 911f4300   getVersion            (0x431f90)
+ 519ed4 c5204300   setEventReceiver      (0x4320c4)
+ 519ed8 e9204300   getEventReceiver      (0x4320e8)
+ 519edc 75204300   postEventFromUser     (0x432074)   <- appOnTouch's [0x64]
+```
+
+`CIrrDeviceStub`'s fields, from its own getters (`0x431f7c..`): `+0x10` videoDriver,
+`+0x14` guiEnvironment, `+0x18` sceneManager, `+0x1c` timer, `+0x24` userReceiver,
+`+0x28` logger, `+0x2c` operator, `+0x30` fileSystem, `+0x34` inputReceivingSceneManager.
+
+Who receives it, in the order the engine sets it up:
+
+1. `appInit` (`0x2cb…`) makes the device with `createDevice(..., receiver = 0)`
+   (`0x2cbee8`) and then calls `GApplication::InitWin32` (`0x2cbf1e`) — the log prints the
+   engine's own `[game] GApplication::InitWin32`.
+2. `GApplication::InitWin32` (`0x3b6598`) news a `TouchScreenWin32` (`0x3b65ea`) and
+   registers it as an `IEventReceiver` (`0x3b65fc`, `GApplication::RegisterForIrrlichtEvents`,
+   which prepends to the list at `GApplication+4`).
+3. `GApplication::Init` (`0x3b5b48`) calls `device->setEventReceiver(this)` —
+   `0x3b5bd2: adds r0,r7 ; ldr r3,[r7] ; ldr r3,[r3,#92] ; blx r3` (slot `0x5c`).
+4. `postEventFromUser` (`0x432074`) then reaches `GApplication::OnEvent` (`0x3b68dc`),
+   which walks that list and calls each receiver's `OnEvent` at vtable `+8`.
+5. `TouchScreenWin32::OnEvent` -> `TouchScreenBase::touchBegan/touchMoved/touchEnded`
+   -> `TouchPad::setTouchPadState(x, y, down, id)` (`0x38dd68`), which writes
+   `m_pad[id] = {x, y, down}` as a 12-byte entry (`id*12`: `str r0`, `str r1,[+4]`,
+   `strb r2,[+8]`). `m_pad` is at `TouchPad+0x1E0`, the previous frame's copy
+   `m_touchPad` at `+0x2D0` (`0x1E0 + 0xf0`); `TouchScreenBase::update` (`0x3b9048`) is
+   what carries one to the other, and `GApplication::Update` (`0x3b66a0`) calls it
+   (`0x3b6754`, `r0 = [app+0x10]`) **before** `Game::update` (`0x3b675e`).
+6. `Game::update` (`0x2ce80c`) calls `CTouchInterfaceManager::Update` (`0x2ce838`,
+   `r0 = game + 0x780`), and `Game::Init` (`0x2cdfb8`) still calls
+   `CTouchInterfaceManager::SetEnabled(true)` (`0x2ce064`) — the log's
+   `[game] Game::Init(), m_touchInterfMgr.SetEnabled(true);` is that call, printed by the
+   engine itself. So **nothing in 3.0.4 is gated off** and the manager is enabled.
+
+Verdict on the three hypotheses in the brief: the action mapping is unchanged (so
+"invert `engine_action`" is *wrong* for this build); the event is posted to the same
+device and the same method; and the manager is enabled and updated. The handler is
+`Menu2DItem::OnTouchDown/OnTouchUp(int,int,int)` / `Menu2DItem::OnTouchDragging(int,int,
+int,int)` (`0x3a0b74`/`0x3a0ba4`/`0x3a0bd4`) behind `MenuItemManager::CheckTouchPadEvent`
+(`0x37bfe4`), which scans `m_pad[0..19]` for `down && !m_touchPad[i].down` and then hit
+tests the raw `x`/`y` against each item's `{x, y, w, h}` at `+4/+8/+12/+16` — no flip and
+no scaling, i.e. the same 854x480 space the port sends.
+
+**Still open.** With the chain intact end to end from the disassembly, the remaining
+hypothesis is inside `CIrrDeviceStub::postEventFromUser` itself, the one link that cannot
+be settled statically: `0x43207a` loads `[this+0x14]` (the **guiEnvironment**), calls
+`its vtable[+0x24]` with no arguments (`0x432084`) and, if that returns non-zero,
+**returns without ever calling the user receiver** (`0x432086: cmp r0,#0 ; beq
+0x4320a8` skips the `UserReceiver->OnEvent` at `0x4320b8`). If
+`irr::gui::CGUIEnvironment::isUserEventReceiverEnabled()` is true at run time, every
+`nativeOnTouch` event is swallowed there and `GApplication::OnEvent` /
+`TouchScreenWin32::OnEvent` are never entered — which matches "104 events in, no reaction
+at all" exactly. The next run should test it rather than guess: either hook
+`TouchScreenWin32::OnEvent` (0x3b95b0) or `TouchPad::setTouchPadState` (0x38dd68) and log
+one line, or read the guiEnvironment's flag. If the hook fires, the loss is downstream in
+the menu; if it does not, the loss is that branch.
+
+Two defects were found and fixed on the way, both provable from the same disassembly:
+
+* **Pointer ids.** The port handed out `slot + 1`, so ids started at 1 and **id 0 was
+  never used**. `TouchScreenWin32::OnEvent` keeps `isDown0`/`isDown1`, set only from
+  `[event+4] == 0` (`0x3b96ea`) and `== 1` (`0x3b96f4`), and its `EMIE_MOUSE_MOVED` arm
+  drops the event when neither is set (`0x3b964e..0x3b9660`). The sticks are slots 1 and
+  2, i.e. ids 2 and 3, so **every synthetic stick drag was discarded** while its press
+  landed. Ids are now the slot itself (Android's 0-based pointer id, which is what the
+  Java layer passed through).
+* **`s_finger[8]` overflow.** The button table numbers slots `3 + i` for six buttons,
+  i.e. 3..8, so `finger_down(8, ...)` wrote 16 bytes past an 8-element array. The array
+  is now 10 and `finger_down/move/up` bound-check the slot.
