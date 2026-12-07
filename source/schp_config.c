@@ -18,6 +18,7 @@ SchpConfig g_schp_cfg = {
     .swap_interval = 1,
     .log_jni = 0,
     .touch = 1,
+    .skip_intro = 0,
     .touch_flip = 0,
     .touch_height = 0,
     .log_touch = 1,
@@ -84,6 +85,10 @@ static const CfgOpt k_opts[] = {
      "# for. It selects the engine's quality and skin set, so it is a switch to\n"
      "# try if a picture comes out wrong.",
      CFG_INT, NULL, &s_profile, -1, 14, 0, 0},
+    {"video", "skip_intro", "false",
+     "Skip the port's Intro.mjpeg and go straight to the engine (which then\n"
+     "# plays its own logo sequence).",
+     CFG_BOOL, NULL, &g_schp_cfg.skip_intro, 0, 0, 0, 0},
     {"controls", "touch_flip", "false",
      "Flip the touch Y before it is sent (height - y). The Java layer on the\n"
      "# phone did that against a hard-coded 540; the engine's own menu is\n"

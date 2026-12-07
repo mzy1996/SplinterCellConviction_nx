@@ -30,6 +30,10 @@ repo/
 __pycache__/
 *.pyc
 
+# The generated intro (built from the player's own video; see README)
+Intro.mjpeg
+intro.mjpeg
+
 # Logs and captures
 *.log
 capture-*.bmp

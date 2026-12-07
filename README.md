@@ -197,14 +197,23 @@ itself (its own `CZipReader`). Two texture shapes come out of them:
   `GL_IMG_texture_compression_pvrtc`, so `source/schp_pvrtc.c` decodes them to
   RGBA8 and uploads those (`source/schp_gl.c`).
 
-**Video.** The engine's own logo sequence plays by itself: the GameIntro state
-draws the `logo_splash` / `ubisoft` sprites from `sprites.pack`, and nothing on
-the port's side is involved. The two films the engine can also ask about --
-`data/intro/logo.mp4` and `SC5_intro_854.mp4`, via `loadMovie` and
-`isVideoCompleted` -- are MP4s that only the phone's MediaPlayer could decode;
-the port answers them as already finished, so `Game::State_MovieTrailer`
-advances instead of waiting, and the game goes on to its own logo. No video
-player and no converted file ship with the port.
+**Video.** Two layers, in this order:
+
+* the port plays **`Intro.mjpeg`** before the engine's first frame
+  (`source/schp_intro.c`), from the video you own:
+
+  ```sh
+  python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
+  ```
+
+  Any button or a touch skips it; `[video] skip_intro = true` skips it whole.
+  Without the file the engine starts straight away.
+* the engine then plays **its own logo sequence**, the `logo_splash` /
+  `ubisoft` sprites inside `sprites.pack` (the GameIntro state draws them), so
+  the Gameloft/Ubisoft splash comes right after the film. The two MP4s the
+  engine can also ask about (`loadMovie` / `isVideoCompleted`) are answered as
+  already finished, since decoding them needs the MediaPlayer this console does
+  not have.
 
 **Audio.** The Java layer loaded `data/sound/raw_%03d.ogg` with a SoundPool and
 one MediaPlayer per id; the port decodes the Ogg files it is asked for

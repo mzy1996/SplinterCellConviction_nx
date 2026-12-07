@@ -65,6 +65,7 @@ typedef struct SchpConfig {
   int swap_interval;
   int log_jni;
   int touch;        /* pass the panel's own touches to the game */
+  int skip_intro;   /* 1: straight to the engine, no Intro.mjpeg */
   int touch_flip;   /* 1: send (height - y), the Java layer's old convention */
   int touch_height; /* the height that flip uses (0: the engine's) */
   int log_touch;    /* log every touch sent to the engine */
@@ -144,6 +145,11 @@ void schp_audio_destroy_pools(void);
 void schp_audio_init_pool_array(void);
 void schp_audio_refresh_pools(void);
 void schp_audio_update_volume(void);
+
+/* schp_intro.c: the intro film, played by the port before the engine's first
+ * frame (the engine has no decoder; on the phone the Java MyVideoView played
+ * it). It reads Intro.mjpeg from the game folder. */
+int schp_intro_play(void);
 
 /* schp_input.c: controllers and the touch panel -> the engine's touch
  * natives. */

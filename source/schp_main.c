@@ -236,6 +236,12 @@ void port_run(void) {
                 schp_gl_error());
   schp_gl_set_interval(g_schp_cfg.swap_interval);
 
+  /* The intro film, before the engine's first entry point -- the place the
+   * phone's MyVideoView played it. The engine then plays its own logo
+   * sequence (from sprites.pack), which is engine-side. */
+  schp_intro_play();
+  schp_gl_set_interval(g_schp_cfg.swap_interval);
+
   schp_audio_init();
   schp_input_init();
 

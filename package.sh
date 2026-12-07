@@ -24,6 +24,11 @@ STAGE=$(mktemp -d)
 mkdir -p "$STAGE/$NAME"
 cp launcher/$NAME.nro "$STAGE/$NAME/"
 cp dist/README.txt "$STAGE/$NAME/README.txt" 2>/dev/null || true
+# The intro film, built from the player's own video by tools/make_intro.py.
+if [ -f Intro.mjpeg ]; then
+  cp Intro.mjpeg "$STAGE/$NAME/Intro.mjpeg"
+fi
+
 PY=python3
 command -v "$PY" >/dev/null 2>&1 || PY=python
 "$PY" - "$STAGE" "$ZIP" <<'EOF'

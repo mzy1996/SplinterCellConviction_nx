@@ -180,12 +180,21 @@ APK 已解到 `work/apk` 时还会跑 `tools/check_port.py`：NSO 有问题或�
   `GL_IMG_texture_compression_pvrtc`，所以由 `source/schp_pvrtc.c` 解码成 RGBA8
   再上传（`source/schp_gl.c`）。
 
-**视频。** 引擎自己的 LOGO 序列会自己播：GameIntro 状态用 `sprites.pack`
-里的 `logo_splash` / `ubisoft` 精灵绘制，移植层完全不参与。引擎另外会询问的两段影片
-（`data/intro/logo.mp4` 与 `SC5_intro_854.mp4`，通过 `loadMovie` /
-`isVideoCompleted`）是需要手机上 MediaPlayer 解码的 MP4，移植层一律回答"已结束"，
-于是 `Game::State_MovieTrailer` 直接推进、接着播它自己的 LOGO。移植层不再带任何
-视频播放器，也不要求任何转换文件。
+**视频。** 分两层，按顺序：
+
+* 移植层在引擎第一帧之前播放 **`Intro.mjpeg`**（`source/schp_intro.c`），
+  用你自己的视频生成：
+
+  ```sh
+  python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
+  ```
+
+  按任意键或触摸跳过；`[video] skip_intro = true` 完全跳过。没有这个文件就直接
+  进引擎。
+* 之后引擎播放**它自己的 LOGO 序列**——`sprites.pack` 里的 `logo_splash` /
+  `ubisoft` 精灵，由 GameIntro 状态绘制，所以 Gameloft/Ubisoft 的标志紧跟在影片
+  之后。引擎另外会询问的两段 MP4（`loadMovie` / `isVideoCompleted`）需要手机上
+  的 MediaPlayer，本机没有，因此一律回答"已结束"。
 
 **音频。** Java 层用 SoundPool + 每个 id 一个 MediaPlayer 播放
 `data/sound/raw_%03d.ogg`；移植层按需解码这些 Ogg（`stb_vorbis`），放进 LRU 缓存，
