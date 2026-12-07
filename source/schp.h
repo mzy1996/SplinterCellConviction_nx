@@ -65,7 +65,8 @@ typedef struct SchpConfig {
   int swap_interval;
   int log_jni;
   int touch;        /* pass the panel's own touches to the game */
-  int skip_intro;   /* 1: straight to the engine, no Intro.mjpeg */
+  int touch_height; /* 0: the engine's height; 540: the Java layer's flip space */
+  int log_touch;    /* log every touch sent to the engine */
   int show_buttons; /* draw where every synthetic touch lands */
 
   float audio_master; /* the Java mix is quiet: this lifts all of it */
@@ -99,9 +100,6 @@ void schp_gl_size(int *w, int *h);
 const char *schp_gl_error(void);
 /* schp_gl_oes.c: the OES aliases and the ES 1 gaps, called by port_gl_wrap. */
 uintptr_t schp_gl_wrap_es1(const char *name, uintptr_t real);
-
-/* schp_intro.c: the intro movie, played before the engine's first frame. */
-int schp_intro_play(void);
 
 /* schp_audio.c: the Java audio layer (GLMediaPlayer + GLSoundPool) answered in
  * C. The engine's sounds are loose Ogg Vorbis files -- data/sound/raw_<id>.ogg,

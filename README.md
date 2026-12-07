@@ -50,8 +50,7 @@ Nothing of the game is in this repository: no APK, no data, no textures.
 ## Install
 
 1. Unpack the release zip at the root of your SD card, so that
-   `sdmc:/switch/SplinterCellConviction_nx/` holds the NRO (and `Intro.mjpeg`,
-   if the zip has one).
+   `sdmc:/switch/SplinterCellConviction_nx/` holds the NRO.
 2. Copy **your own** game files in, next to the NRO:
    - the APK (any file name — it only has to contain `lib/armeabi-v7a/libschp.so`);
    - the data folder, as it sits on the phone:
@@ -66,7 +65,6 @@ Nothing of the game is in this repository: no APK, no data, no textures.
 ```
 sdmc:/switch/SplinterCellConviction_nx/
     SplinterCellConviction_nx.nro
-    Intro.mjpeg                        (optional, see below)
     <your game>.apk
     gameloft/games/SCHP/
         data/entities.pack  data/sprites.pack  data/menus.pack
@@ -122,23 +120,6 @@ The HUD positions are a first guess from this engine family's layout: they were
 not measured on hardware. Every one of them is in `config.ini` under
 `[controls]`, so a control that sits a few pixels off is corrected there,
 without rebuilding.
-
-## Intro video
-
-The engine has no video decoder: on Android the intro was played by the
-`MyVideoView` activity through the platform MediaPlayer. Same solution as
-`nova_nx` / `MC2BP_NX`: the port carries a small MJPEG player
-(`source/schp_intro.c`) and plays `Intro.mjpeg` from its own folder before the
-engine's first frame. Any button or a touch skips it.
-
-Build it from the video you own:
-
-```sh
-python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
-```
-
-The player accepts `intro.mjpeg` and `logo.mjpeg` as well, letterboxes any
-aspect ratio, and runs the sound track through audout.
 
 ## Icon
 
@@ -215,6 +196,12 @@ itself (its own `CZipReader`). Two texture shapes come out of them:
   a `BTEXpvr` wrapper: the Switch's GPU cannot sample PVRTC, and Mesa has no
   `GL_IMG_texture_compression_pvrtc`, so `source/schp_pvrtc.c` decodes them to
   RGBA8 and uploads those (`source/schp_gl.c`).
+
+**Video.** The engine plays its own videos, `data/intro/logo.mp4` and
+`data/intro/SC5_intro_854.mp4` (it builds those paths itself); the port carries
+no video player of its own. The Java detour the phone used for them -- the
+`MyVideoView` activity -- is answered as "already completed", so the engine
+never waits for an activity that does not exist here.
 
 **Audio.** The Java layer loaded `data/sound/raw_%03d.ogg` with a SoundPool and
 one MediaPlayer per id; the port decodes the Ogg files it is asked for

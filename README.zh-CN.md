@@ -47,7 +47,7 @@ libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java �
 ## 安装
 
 1. 把发布压缩包解到 SD 卡根目录，使 `sdmc:/switch/SplinterCellConviction_nx/` 下有
-   NRO（以及压缩包里的 `Intro.mjpeg`）。
+   NRO。
 2. 把**你自己的**游戏文件放到 NRO 旁边：
    - APK（文件名随意，只要内含 `lib/armeabi-v7a/libschp.so`）；
    - 数据目录，保持手机上的结构：
@@ -60,7 +60,6 @@ libnx32，图形走 Mesa 的 nouveau 驱动。没有模拟器，也没有 Java �
 ```
 sdmc:/switch/SplinterCellConviction_nx/
     SplinterCellConviction_nx.nro
-    Intro.mjpeg                        （可选，见下）
     <你的游戏>.apk
     gameloft/games/SCHP/
         data/entities.pack  data/sprites.pack  data/menus.pack
@@ -110,21 +109,6 @@ sdmc:/switch/SplinterCellConviction_nx/
 
 这些 HUD 坐标是按同族引擎的布局给的初值，没有在真机上量过。全部可在 `config.ini`
 的 `[controls]` 里改，哪个控件偏几个像素改配置即可，不用重新编译。
-
-## 片头视频
-
-引擎自己没有视频解码器：手机上片头是 `MyVideoView` 用系统 MediaPlayer 放的。和
-`nova_nx`、`MC2BP_NX` 一样，移植层自带一个小 MJPEG 播放器
-（`source/schp_intro.c`），在引擎第一帧之前播放自己目录下的 `Intro.mjpeg`。
-按任意键或触摸即可跳过。
-
-用你自己的视频生成：
-
-```sh
-python3 tools/make_intro.py Intro.mp4 Intro.mjpeg
-```
-
-播放器也接受 `intro.mjpeg` 与 `logo.mjpeg`，任意宽高比都会加黑边，音轨走 audout。
 
 ## 图标
 
@@ -195,6 +179,11 @@ APK 已解到 `work/apk` 时还会跑 `tools/check_port.py`：NSO 有问题或�
   包装：Switch 的 GPU 采不了 PVRTC，Mesa 也没有
   `GL_IMG_texture_compression_pvrtc`，所以由 `source/schp_pvrtc.c` 解码成 RGBA8
   再上传（`source/schp_gl.c`）。
+
+**视频。** 引擎自己播放它的视频：`data/intro/logo.mp4` 与
+`data/intro/SC5_intro_854.mp4`（这两个路径是引擎自己拼的），移植层不再带任何
+视频播放器。手机上那套 `MyVideoView` 活动被应答为"已完成"，引擎不会去等一个
+并不存在的 activity。
 
 **音频。** Java 层用 SoundPool + 每个 id 一个 MediaPlayer 播放
 `data/sound/raw_%03d.ogg`；移植层按需解码这些 Ogg（`stb_vorbis`），放进 LRU 缓存，

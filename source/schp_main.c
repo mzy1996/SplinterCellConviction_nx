@@ -236,12 +236,6 @@ void port_run(void) {
                 schp_gl_error());
   schp_gl_set_interval(g_schp_cfg.swap_interval);
 
-  /* The intro movie, where the phone's MyVideoView played it: before the
-   * engine's first entry point. Any button or a touch skips it; without
-   * Intro.mjpeg the engine starts straight away. */
-  schp_intro_play();
-  schp_gl_set_interval(g_schp_cfg.swap_interval);
-
   schp_audio_init();
   schp_input_init();
 

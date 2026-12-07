@@ -163,15 +163,18 @@ static jvalue h_stop_all_big(JObj *self, const jvalue *a, const JMethod *m) {
 }
 
 /* -------------------------------------------------------------- the video
- * The phone played its videos in the MyVideoView activity; the port plays
- * its own Intro.mjpeg before the engine starts (schp_intro.c). By the time
- * the engine asks, the video is over: isVideoCompleted answers 1, so nothing
- * waits for it. */
+ * The engine plays its own videos (data/intro/logo.mp4, SC5_intro_854.mp4 --
+ * it builds those paths itself). On Android the Java MyVideoView activity was
+ * the player; here there is no such activity, so the two questions the engine
+ * can ask about it get the answer that never makes it wait: isVideoCompleted
+ * is 1 from the start, and loadMovie only logs. */
+
 static int s_video_done = 1;
 
 static jvalue h_load_movie(JObj *self, const jvalue *a, const JMethod *m) {
   (void)self, (void)m;
-  debugPrintf("[jni] loadMovie(\"%s\") -- played by the port as Intro.mjpeg\n", sarg(a, 0));
+  debugPrintf("[jni] loadMovie(\"%s\") -- answered (the engine keeps its own playback)\n",
+              sarg(a, 0));
   s_video_done = 1;
   return jv_none();
 }

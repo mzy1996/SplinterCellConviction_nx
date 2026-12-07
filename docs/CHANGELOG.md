@@ -21,7 +21,8 @@ First version. The port is written; it has not been through a hardware run yet
 * Simplified Chinese by default: the engine's string loader has eight language
   slots and index 7 is the Chinese one the game ships; the Java layer could
   never reach it.
-* The MJPEG intro player from `nova_nx` / `MC2BP_NX`, reading `Intro.mjpeg`.
+* No video player of the port's own: the engine plays its `data/intro/*.mp4`
+  itself, and the Java `MyVideoView` detour is answered as already completed.
 * The launcher's HOME-menu icon is the game's own APK drawable (tools/make_icon.py).
 * The 64-bit launcher NRO installs the 32-bit program as an ExeFS override.
 * Fixes from the first hardware run: the `glTexEnvi` wrapper no longer
@@ -31,8 +32,7 @@ First version. The port is written; it has not been through a hardware run yet
   1280x720.
 * The synthetic touches follow the render size: the `[controls]` layout is
   written in the reference 854x480 and converted to whatever the engine was
-  told, and the panel's touches are scaled from the window. `[video]
-  skip_intro` and per-frame intro logging are there for the next run.
+  told, and the panel's touches are scaled from the window.
 * Checks that run as part of the build: the NSO's segments and hashes, the
   NPDM's program id and bitness, and that every engine symbol and Java method
   the port reaches for exists in the player's own APK.

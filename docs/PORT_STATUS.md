@@ -28,9 +28,10 @@ The debug.log of the first run on a console, in order:
 * the OES aliases resolved (`glGenFramebuffersOES -> glGenFramebuffers`, ...);
 * `[egl] GLES 1 context, window 1280x720, engine 854x480`, nouveau NV120,
   `OpenGL ES-CM 1.1 Mesa 20.1.0-rc3`;
-* the intro's file opened (3697 frames, 1024x768 at 30/1), its texture
-  allocated, the audio pump started, the viewport set -- **and then the log
-  stopped, with a black screen.**
+* the port's MJPEG intro's file opened (3697 frames, 1024x768 at 30/1), its
+  texture allocated, the audio pump started, the viewport set -- **and then the
+  log stopped, with a black screen.** (That player has since been removed: the
+  engine plays its own videos.)
 
 That last line was the whole bug: the first `glTexEnvi` call (the intro's
 `GL_REPLACE` texture setup) went into the `GL_COMBINE` wrapper in

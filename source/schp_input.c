@@ -77,7 +77,15 @@ static struct {
 #define FINGER_STICK 1
 #define FINGER_LOOK 2
 
+/* The height the Y is flipped against: the engine's own by default. The
+ * Java layer used a hard-coded 540, which is what [controls] touch_height
+ * switches to if the engine turns out to read its events in that space. */
+static int touch_flip_h(void) {
+  return g_schp_cfg.touch_height > 0 ? g_schp_cfg.touch_height : g_schp_screen_h;
+}
+
 static void touch_send(int id, int type, int x, int y) {
+  static unsigned logged;
   if (!s_on_touch || !g_schp_engine_ready)
     return;
   if (x < 0)
@@ -89,7 +97,13 @@ static void touch_send(int id, int type, int x, int y) {
   if (y >= g_schp_screen_h)
     y = g_schp_screen_h - 1;
   /* The engine's y arrives pre-flipped by the Java layer (540 - y). */
-  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, type, x, g_schp_screen_h - y, id);
+  if (g_schp_cfg.log_touch && logged < 400) {
+    logged++;
+    debugPrintf("[touch] %s id %d at (%d,%d) -> (%d,%d) engine %dx%d\n",
+                type == 0 ? "press" : (type == 1 ? "release" : "drag"), id, x, y, x,
+                touch_flip_h() - y, g_schp_screen_w, g_schp_screen_h);
+  }
+  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, type, x, touch_flip_h() - y, id);
 }
 
 static void finger_down(int slot, int x, int y) {
@@ -99,6 +113,9 @@ static void finger_down(int slot, int x, int y) {
   s_finger[slot].id = slot + 1;
   s_finger[slot].x = x;
   s_finger[slot].y = y;
+  /* A mouse-style UI tracks the cursor from move events and clicks where the
+   * cursor last was, so the point is announced before the press. */
+  touch_send(s_finger[slot].id, 2, x, y);
   touch_send(s_finger[slot].id, 0, x, y);
 }
 

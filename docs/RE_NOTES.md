@@ -114,6 +114,6 @@ scales the viewport to the window (both are 16:9).
 `source/schp_jni.c` is the table: every method above is answered in C.
 `source/schp_audio.c` loads and mixes the Ogg files the engine asks for,
 `source/schp_gl.c` makes the ES 1.1 context and scales the viewport,
-`source/schp_pvrtc.c` decodes the PVRTC textures, `source/schp_intro.c` plays
-the MJPEG intro, and `source/schp_input.c` turns the pad into the touches and
-key codes the engine's own HUD expects.
+`source/schp_pvrtc.c` decodes the PVRTC textures, and `source/schp_input.c`
+turns the pad into the touches and key codes the engine's own HUD expects. The
+videos are the engine's own (`data/intro/*.mp4`): the port carries no player.

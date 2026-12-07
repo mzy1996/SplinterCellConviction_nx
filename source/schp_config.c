@@ -18,7 +18,8 @@ SchpConfig g_schp_cfg = {
     .swap_interval = 1,
     .log_jni = 0,
     .touch = 1,
-    .skip_intro = 0,
+    .touch_height = 0,
+    .log_touch = 1,
     .show_buttons = 0,
     .audio_master = 2.0f,
     .look_sensitivity = 1.0f,
@@ -82,11 +83,11 @@ static const CfgOpt k_opts[] = {
      "# for. It selects the engine's quality and skin set, so it is a switch to\n"
      "# try if a picture comes out wrong.",
      CFG_INT, NULL, &s_profile, -1, 14, 0, 0},
-    {"video", "skip_intro", "false",
-     "Skip Intro.mjpeg and go straight to the engine's first frame. A diagnosis\n"
-     "# switch: with the video out of the way, whether the engine draws is a\n"
-     "# separate question from whether the player works.",
-     CFG_BOOL, NULL, &g_schp_cfg.skip_intro, 0, 0, 0, 0},
+    {"controls", "touch_height", "0",
+     "The height the touch Y is flipped against: 0 uses the engine's own (480).\n"
+     "# The Java layer flipped against a hard-coded 540, so 540 is the other\n"
+     "# candidate if taps land at the wrong height.",
+     CFG_INT, "0,480,540", &g_schp_cfg.touch_height, 0, 0, 0, 0},
     {"game", "touch", "true",
      "Pass the touch panel's own touches to the game (the on-screen menus).",
      CFG_BOOL, NULL, &g_schp_cfg.touch, 0, 0, 0, 0},
@@ -152,6 +153,10 @@ static const CfgOpt k_opts[] = {
     CFG_ROW_GL_SELFTEST(NULL),
     CFG_ROW_BOOT_LOG(CFG_HELP_BOOT_LOG, NULL),
     CFG_ROW_LOG_JNI(CFG_HELP_LOG_JNI, &g_schp_cfg.log_jni),
+    {"debug", "log_touch", "true",
+     "Log every touch sent to the engine (its type, the point and the pointer\n"
+     "# id). A diagnosis switch for a HUD that does not respond.",
+     CFG_BOOL, NULL, &g_schp_cfg.log_touch, 0, 0, 0, 0},
     {"debug", "show_buttons", "false",
      "Draw a cross where every synthetic touch lands (calibrating the HUD\n"
      "# without a rebuild).", CFG_BOOL, NULL, &g_schp_cfg.show_buttons, 0, 0, 0, 0},
