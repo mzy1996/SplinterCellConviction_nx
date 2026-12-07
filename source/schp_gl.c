@@ -724,12 +724,15 @@ uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
   if (!strcmp(name, "glOrthox")) {
     if (!real_orthox && real)
       real_orthox = (void (*)(int, int, int, int, int, int))real;
-    return (uintptr_t)&my_glOrthox;
+    /* A wrapper that cannot forward would drop the engine's 2D projection
+     * silently; leave the name unresolved instead (the same result as not
+     * being wrapped at all). */
+    return real_orthox ? (uintptr_t)&my_glOrthox : 0;
   }
   if (!strcmp(name, "glDrawArrays")) {
     if (!real_drawarrays && real)
       real_drawarrays = (void (*)(unsigned, int, int))real;
-    return (uintptr_t)&my_glDrawArrays;
+    return real_drawarrays ? (uintptr_t)&my_glDrawArrays : 0;
   }
   return schp_gl_wrap_es1(name, real);
 }
