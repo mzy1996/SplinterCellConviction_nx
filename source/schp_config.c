@@ -60,13 +60,15 @@ static int s_profile = SCHP_DEVICE_PROFILE;
 static const CfgOpt k_opts[] = {
     CFG_ROW_RESOLUTION("auto", CFG_HELP_RESOLUTION),
     {"display", "fps", "60", "Frame rate: 60 or 30.", CFG_INT, "60,30", &s_fps, 0, 0, 0, 0},
-    {"display", "engine_width", "854",
-     "Width the engine renders at. 854x480 is the Xperia Play\'s screen and the\n"
-     "# size this engine\'s UI is laid out for; the GL layer scales the finished\n"
-     "# frame to the window (854x480 and 1280x720 are both 16:9, so the picture\n"
-     "# keeps its shape and the GPU does the upscale).",
+    {"display", "engine_width", "1280",
+     "Width the engine renders at. This build computes its 3D projection\n"
+     "# from the surface itself -- it calls glViewport with the window size\n"
+     "# whatever it is told here -- so this has to match the window, or the\n"
+     "# picture is scaled wrongly. 854x480 and 960x540 only suit a surface of\n"
+     "# that size.",
      CFG_INT, "854,960,1280", &g_schp_cfg.engine_w, 0, 0, 0, 0},
-    {"display", "engine_height", "480", "Height the engine renders at.",
+    {"display", "engine_height", "720",
+     "Height the engine renders at; the window's, see engine_width.",
      CFG_INT, "480,540,720", &g_schp_cfg.engine_h, 0, 0, 0, 0},
     {"display", "swap_interval", "1", "0 presents immediately, 1 waits for vblank.",
      CFG_INT, "0,1", &g_schp_cfg.swap_interval, 0, 0, 0, 0},
@@ -225,11 +227,14 @@ static void apply(void) {
  * menu off screen: those files are moved to the window size here instead of
  * keeping a value the player never chose. */
 static const CfgMigrate k_migrate[] = {
-    /* A build between 3.0.4's first import and this one told the engine
-     * 1280x720, which is not the size this UI is laid out for (the menu went
-     * off screen). Those files are moved back. */
-    {"display", "engine_width", "1280", "854", 3},
-    {"display", "engine_height", "720", "480", 3},
+    /* The engine draws at the surface size whatever it is told, so a value
+     * below the window's does not downscale anything -- it only makes the
+     * projection disagree with the viewport. Files still carrying 854/480 or
+     * 960/540 are moved to the window size. */
+    {"display", "engine_width", "854", "1280", 4},
+    {"display", "engine_height", "480", "720", 4},
+    {"display", "engine_width", "960", "1280", 4},
+    {"display", "engine_height", "540", "720", 4},
 };
 
 static const CfgTable k_table = {
@@ -237,7 +242,7 @@ static const CfgTable k_table = {
     .nopts = CFG_COUNT(k_opts),
     .migrate = k_migrate,
     .nmigrate = CFG_COUNT(k_migrate),
-    .version = 3,
+    .version = 4,
 };
 
 /* main.c calls this before anything else. */
