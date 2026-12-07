@@ -1213,15 +1213,17 @@ static void my_glDrawArrays(unsigned mode, int first, int count) {
     return;
   const int two_d = draw_is_2d();
   const int was_on = s_2d.on;
-  if (two_d && !s_2d.on)
-    twod_enter();
+  /* The 2D rescue is OFF: supplying the projection from the GL layer writes the
+   * matrices behind irrlicht's cache, and the next 3D draw then uses the 2D
+   * projection (models gone, scaling wrong). The 2D projection has to come from
+   * the engine itself. The classification below still runs, for the log. */
+  (void)two_d;
   real_drawarrays(mode, first, count);
   ui2d_note("glDrawArrays", mode, count, 0);
   /* The segment ends *after* the 3D draw, never before it: the driver sets its
    * material state immediately before calling here (setBasicRenderStates), and
    * restoring over that would undo the state this very draw was given. */
-  if (!two_d && was_on)
-    twod_leave();
+  (void)was_on;
 }
 
 static void my_glDrawElements(unsigned mode, int count, unsigned type, const void *indices) {
@@ -1235,12 +1237,14 @@ static void my_glDrawElements(unsigned mode, int count, unsigned type, const voi
     return;
   const int two_d = draw_is_2d();
   const int was_on = s_2d.on;
-  if (two_d && !s_2d.on)
-    twod_enter();
+  /* The 2D rescue is OFF: supplying the projection from the GL layer writes the
+   * matrices behind irrlicht's cache, and the next 3D draw then uses the 2D
+   * projection (models gone, scaling wrong). The 2D projection has to come from
+   * the engine itself. The classification below still runs, for the log. */
+  (void)two_d;
   real_drawelements(mode, count, type, indices);
   ui2d_note("glDrawElements", mode, count, type);
-  if (!two_d && was_on)
-    twod_leave();
+  (void)was_on;
 }
 
 uintptr_t port_gl_wrap(const char *name, uintptr_t real) {
