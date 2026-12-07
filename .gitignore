@@ -1,0 +1,46 @@
+# Build outputs
+build/
+launcher/build/
+launcher/romfs/
+*.elf
+*.nro
+*.nsp
+*.nso
+*.nacp
+*.npdm
+*.json
+*.map
+*.build
+
+# Release packages (built by ./package.sh)
+dist/*.zip
+
+# Game content: never redistributed
+gameloft/
+*.apk
+*.ipa
+
+# Scratch: the extracted APK, string/dex dumps, disassembly
+work/
+
+# Third-party build trees (fetched/built locally; see README)
+portlibs32/
+deps/
+repo/
+__pycache__/
+*.pyc
+
+# Logs and captures
+*.log
+capture-*.bmp
+
+# The intro, built from the player's own video by tools/make_intro.py
+Intro.mjpeg
+intro.mjpeg
+LOGO.mjpeg
+logo.mjpeg
+
+# The player's own source videos (the intro is built from these)
+*.mp4
+*.mov
+

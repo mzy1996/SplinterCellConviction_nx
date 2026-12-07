@@ -1,0 +1,291 @@
+/* schp_input.c -- the controller and the touch panel, fed to the engine the
+ * way the game's Java activity fed it.
+ *
+ * The game is played entirely on its own on-screen HUD, so every Switch
+ * button is a synthetic touch (or a key) at the HUD control it stands for,
+ * in the engine's own coordinate space. The Java activity forwarded touches
+ * with
+ *
+ *   GameGLSurfaceView.nativeOnTouch(source, type, x, 540 - y, pointerId)
+ *
+ * where type is 0 = press, 1 = release, 2 = drag (see docs/RE_NOTES.md, read
+ * out of SCHP.onTouchEvent) and the 540 is the game's own virtual height: the
+ * game works in a 960x540 landscape space and the engine scales it. This file
+ * sends exactly that.
+ *
+ * Keys go through SCHP.nativeOnKeyDown/Up(keyCode, scanCode); the D-pad, BACK
+ * and MENU codes are the ones the engine compares against.
+ * MIT.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include <switch.h>
+
+#include "rt_applet.h"
+#include "rt_pad.h"
+#include "rt_settings.h"
+#include "rt_window.h"
+#include "schp.h"
+#include "util.h"
+
+#define TOUCH_SOURCE 0x100008 /* what the Java activity passes on a real phone */
+
+typedef void (*fn_touch)(void *, void *, int, int, int, int, int);
+typedef void (*fn_key)(void *, void *, int, int);
+
+static fn_touch s_on_touch;
+static fn_key s_on_key_down, s_on_key_up;
+
+static PadState s_pad;
+static int s_ready;
+static int s_touch_ready;
+static u64 s_prev;
+
+/* ------------------------------------------------------------ synthetic touches
+ * A finger here is a pointer id the engine has seen pressed and not yet
+ * released. The panel's own touches use ids from 32 up, the synthetic ones
+ * 1..7, so they cannot collide. */
+static struct {
+  int down, id, x, y;
+} s_finger[8];
+
+#define FINGER_STICK 1
+#define FINGER_LOOK 2
+
+static void touch_send(int id, int type, int x, int y) {
+  if (!s_on_touch || !g_schp_engine_ready)
+    return;
+  if (x < 0)
+    x = 0;
+  if (y < 0)
+    y = 0;
+  if (x >= g_schp_screen_w)
+    x = g_schp_screen_w - 1;
+  if (y >= g_schp_screen_h)
+    y = g_schp_screen_h - 1;
+  /* The engine's y arrives pre-flipped by the Java layer (540 - y). */
+  s_on_touch(g_jni_env, g_schp_cls_view, TOUCH_SOURCE, type, x, g_schp_screen_h - y, id);
+}
+
+static void finger_down(int slot, int x, int y) {
+  if (s_finger[slot].down)
+    return;
+  s_finger[slot].down = 1;
+  s_finger[slot].id = slot + 1;
+  s_finger[slot].x = x;
+  s_finger[slot].y = y;
+  touch_send(s_finger[slot].id, 0, x, y);
+}
+
+static void finger_move(int slot, int x, int y) {
+  if (!s_finger[slot].down)
+    return;
+  if (x == s_finger[slot].x && y == s_finger[slot].y)
+    return;
+  s_finger[slot].x = x;
+  s_finger[slot].y = y;
+  touch_send(s_finger[slot].id, 2, x, y);
+}
+
+static void finger_up(int slot) {
+  if (!s_finger[slot].down)
+    return;
+  s_finger[slot].down = 0;
+  touch_send(s_finger[slot].id, 1, s_finger[slot].x, s_finger[slot].y);
+}
+
+/* A tap: press and release at the same point. The engine reads its HUD on the
+ * frame after the press, so a tap that is released in the same frame is still
+ * seen -- but a held button is a press until the button comes up. */
+static void tap(int x, int y) {
+  finger_down(FINGER_STICK + 4, x, y);
+  finger_up(FINGER_STICK + 4);
+}
+
+static void key_send(int code, int down) {
+  if (!g_schp_engine_ready)
+    return;
+  if (down && s_on_key_down)
+    s_on_key_down(g_jni_env, g_schp_cls_schp, code, code);
+  if (!down && s_on_key_up)
+    s_on_key_up(g_jni_env, g_schp_cls_schp, code, code);
+}
+
+/* --------------------------------------------------------------- the panel */
+/* The panel's touches are in window pixels; the engine's space is 960x540. */
+static void panel_touches(void) {
+  if (!g_schp_cfg.touch || !s_touch_ready)
+    return;
+  HidTouchScreenState ts;
+  memset(&ts, 0, sizeof ts);
+  if (!hidGetTouchScreenStates(&ts, 1) || ts.count <= 0) {
+    /* Everything released. */
+    for (int i = 0; i < 8; i++)
+      finger_up(i);
+    return;
+  }
+  int w = 1280, h = 720;
+  dcr_window_size(&w, &h);
+  for (u32 i = 0; i < ts.count && i < 8; i++) {
+    const int x = (int)((long)ts.touches[i].x * g_schp_screen_w / (w > 0 ? w : 1280));
+    const int y = (int)((long)ts.touches[i].y * g_schp_screen_h / (h > 0 ? h : 720));
+    finger_down(i, x, y);
+    finger_move(i, x, y);
+  }
+  /* The fingers that lifted this frame. */
+  for (u32 i = ts.count; i < 8; i++)
+    finger_up((int)i);
+}
+
+/* ------------------------------------------------------------- the buttons */
+void schp_input_init(void) {
+  rt_pad_setup(1, 1);
+  padInitializeWithMask(&s_pad, BITL(HidNpadIdType_Handheld) | BITL(HidNpadIdType_No1) |
+                                    BITL(HidNpadIdType_No2) | BITL(HidNpadIdType_No3) |
+                                    BITL(HidNpadIdType_No4));
+  s_ready = 1;
+  hidInitializeTouchScreen();
+  s_touch_ready = 1;
+
+  char sym[192];
+  snprintf(sym, sizeof sym, "%s%s", SCHP_PFX, "GameGLSurfaceView_nativeOnTouch");
+  s_on_touch = (fn_touch)so_try_find_addr_rx(&g_schp_mod, sym);
+  snprintf(sym, sizeof sym, "%s%s", SCHP_PFX, "SCHP_nativeOnKeyDown");
+  s_on_key_down = (fn_key)so_try_find_addr_rx(&g_schp_mod, sym);
+  snprintf(sym, sizeof sym, "%s%s", SCHP_PFX, "SCHP_nativeOnKeyUp");
+  s_on_key_up = (fn_key)so_try_find_addr_rx(&g_schp_mod, sym);
+  debugPrintf("[input] touch %p, key down %p, key up %p\n", (void *)s_on_touch,
+              (void *)s_on_key_down, (void *)s_on_key_up);
+}
+
+static void axis_to_stick(float lx, float ly) {
+  /* Dead zone, then a point on the stick's disc. */
+  const float dz = g_schp_cfg.deadzone;
+  const float mag = (lx < 0 ? -lx : lx) > (ly < 0 ? -ly : ly) ? (lx < 0 ? -lx : lx)
+                                                              : (ly < 0 ? -ly : ly);
+  if (mag < dz) {
+    finger_up(FINGER_STICK);
+    return;
+  }
+  /* The engine's stick reads a finger *held* at a deflection, not a drag:
+   * press once and move it while the stick is pushed. */
+  const int r = g_schp_cfg.stick_r;
+  const int x = g_schp_cfg.stick_x + (int)(lx * (float)r);
+  const int y = g_schp_cfg.stick_y - (int)(ly * (float)r);
+  if (!s_finger[FINGER_STICK].down)
+    finger_down(FINGER_STICK, g_schp_cfg.stick_x, g_schp_cfg.stick_y);
+  finger_move(FINGER_STICK, x, y);
+}
+
+static void look_stick(float rx, float ry) {
+  const float dz = g_schp_cfg.deadzone;
+  const float mag = (rx < 0 ? -rx : rx) > (ry < 0 ? -ry : ry) ? (rx < 0 ? -rx : rx)
+                                                              : (ry < 0 ? -ry : ry);
+  if (mag < dz) {
+    finger_up(FINGER_LOOK);
+    return;
+  }
+  /* The camera is turned by dragging across empty screen, so the finger is
+   * placed, dragged for a while, then lifted and replaced: a swipe. */
+  const int step = (int)(g_schp_cfg.look_sensitivity *
+                         (float)(s_finger[FINGER_LOOK].down ? 26 : 4));
+  int x = s_finger[FINGER_LOOK].x + (int)(rx * (float)step);
+  int y = s_finger[FINGER_LOOK].y + (int)((g_schp_cfg.invert_y ? ry : -ry) * (float)step);
+  const int r = g_schp_cfg.camera_r;
+  if (!s_finger[FINGER_LOOK].down) {
+    s_finger[FINGER_LOOK].x = g_schp_cfg.camera_x;
+    s_finger[FINGER_LOOK].y = g_schp_cfg.camera_y;
+    finger_down(FINGER_LOOK, g_schp_cfg.camera_x, g_schp_cfg.camera_y);
+    return;
+  }
+  if (x < g_schp_cfg.camera_x - r || x > g_schp_cfg.camera_x + r || y < g_schp_cfg.camera_y - r ||
+      y > g_schp_cfg.camera_y + r) {
+    /* Out of the drag's reach: lift and start again from the centre, which is
+     * what a finger does when it runs out of screen. */
+    finger_up(FINGER_LOOK);
+    finger_down(FINGER_LOOK, g_schp_cfg.camera_x, g_schp_cfg.camera_y);
+    return;
+  }
+  finger_move(FINGER_LOOK, x, y);
+}
+
+void schp_input_poll(void) {
+  if (!s_ready)
+    return;
+  padUpdate(&s_pad);
+  const u64 held = padGetButtons(&s_pad);
+  const u64 pressed = held & ~s_prev;
+  const u64 released = ~held & s_prev;
+  s_prev = held;
+
+  float sticks[4] = {0, 0, 0, 0};
+  rt_pad_read(&s_pad, sticks);
+
+  /* Panel touches first: a finger on the glass is the player's own. */
+  panel_touches();
+  if (s_touch_ready && g_schp_cfg.touch) {
+    HidTouchScreenState ts;
+    memset(&ts, 0, sizeof ts);
+    if (hidGetTouchScreenStates(&ts, 1) && ts.count > 0) {
+      /* The panel is in use: leave the sticks alone so two inputs do not
+       * fight over the same HUD control. */
+      return;
+    }
+  }
+
+  axis_to_stick(sticks[0], sticks[1]);
+  look_stick(sticks[2], sticks[3]);
+
+  /* The pad's buttons: each is a touch at its HUD control (a hold is a press
+   * for as long as it is held). */
+  static const struct {
+    u64 mask;
+    int x, y;
+  } k_buttons[] = {
+      {HidNpadButton_ZR, 0, 0}, /* filled in below from the config */
+      {HidNpadButton_ZL, 0, 0},
+      {HidNpadButton_B, 0, 0},
+      {HidNpadButton_A, 0, 0},
+      {HidNpadButton_X, 0, 0},
+      {HidNpadButton_Y, 0, 0},
+  };
+  const int bx[6] = {g_schp_cfg.fire_x,   g_schp_cfg.aim_x,    g_schp_cfg.crouch_x,
+                     g_schp_cfg.action_x, g_schp_cfg.jump_x,   g_schp_cfg.reload_x};
+  const int by[6] = {g_schp_cfg.fire_y,   g_schp_cfg.aim_y,    g_schp_cfg.crouch_y,
+                     g_schp_cfg.action_y, g_schp_cfg.jump_y,   g_schp_cfg.reload_y};
+  for (unsigned i = 0; i < 6; i++) {
+    const int slot = 3 + (int)i;
+    if (pressed & k_buttons[i].mask)
+      finger_down(slot, bx[i], by[i]);
+    if (released & k_buttons[i].mask)
+      finger_up(slot);
+  }
+
+  /* The D-pad, BACK and MENU are key codes: the engine's key path, the same
+   * ones the Java onKeyDown forwarded. */
+  static const struct {
+    u64 mask;
+    int code;
+  } k_keys[] = {
+      {HidNpadButton_Up, 19},    {HidNpadButton_Down, 20}, {HidNpadButton_Left, 21},
+      {HidNpadButton_Right, 22}, {HidNpadButton_Minus, 4}, {HidNpadButton_Plus, 82},
+      {HidNpadButton_L, 102},    {HidNpadButton_R, 103},
+  };
+  for (unsigned i = 0; i < sizeof k_keys / sizeof k_keys[0]; i++) {
+    if (pressed & k_keys[i].mask)
+      key_send(k_keys[i].code, 1);
+    if (released & k_keys[i].mask)
+      key_send(k_keys[i].code, 0);
+  }
+
+  /* + also taps the HUD's pause button, where the game has one. */
+  if (pressed & HidNpadButton_Plus)
+    tap(g_schp_cfg.pause_x, g_schp_cfg.pause_y);
+}
+
+void schp_input_shutdown(void) {
+  for (int i = 0; i < 8; i++)
+    finger_up(i);
+  s_ready = 0;
+}

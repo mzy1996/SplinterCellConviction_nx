@@ -1,0 +1,53 @@
+# Port status — Splinter Cell Conviction for Nintendo Switch
+
+Version 1.0.0. This port was written without a console, from the game's own
+APK. What that means, honestly:
+
+## Proven here
+
+| | evidence |
+|---|---|
+| The 32-bit program builds and links | `./build.sh` → `SplinterCellConviction_nx.nsp` |
+| Its NSO is well formed | `tools/check_nso.py`: 3 segments, hashes, sizes match the ELF |
+| The NSP is installable and retargetable | `tools/check_npdm.py`: program id `0x01000000000010D6`, `is_64_bit=0` |
+| The 64-bit launcher builds | `./launcher/build.sh` → `launcher/SplinterCellConviction_nx.nro` |
+| Every engine import has a landing place | 187 imports, **0 missing**; the 95 `gl*` are served by the GL layer |
+| Every engine symbol the port calls exists | `tools/check_port.py`: 20/20 natives |
+| Every Java method the port answers exists | `tools/check_port.py`: 50/50 methods |
+| The boot order | reconstructed from `classes.dex`, quoted in `docs/analysis/B_java_layer.md` |
+| The texture formats | proven byte by byte in `docs/analysis/C_data_formats.md` |
+| The language switch | disassembled: `cmp r6,#7` + 8-way `tbb`, index 7 = Chinese |
+| the PVRTC decoder | `schp_pvrtc.c` is the decoder the sibling ports validated on hardware |
+
+## Not proven (a hardware run is the next step)
+
+1. **The first frame.** Nothing here has drawn a picture. The three things to
+   watch in `debug.log`, in order:
+   * `[egl] GLES 1 context, window 1280x720, engine 960x540` — if instead there
+     is a `no usable window config` line, the EGL config list in `schp_gl.c` is
+     what to widen;
+   * `[schp] GameRenderer.nativeInit(14, 960, 540, 7)`, then the first
+     `[gl] glViewport(...)` lines (the engine's own size, then the scaled one);
+   * `frame 1 presented`.
+2. **The HUD positions.** Every synthetic touch lands at a coordinate in
+   `config.ini`'s `[controls]` block. They are this engine family's usual layout,
+   not measurements of this game's HUD. If a button does nothing, that is the
+   tuning: `[debug] show_buttons = true` draws a cross where each touch lands.
+3. **Textures.** The PVRTC decode is the one path with real risk: if the location
+   levels come out in coloured blocks, `[debug] gl_log = true` will show the
+   `[gl] PVRTC WxH level N format 0x8C0x -> RGBA` lines, and the 2/4 bpp
+   decision is the first thing to question.
+4. **Audio.** The Ogg files decode with `stb_vorbis` on the host side too, so the
+   mix should work; the volume model is Java's own (0.1 / 0.8 × group), which is
+   quiet by design — `[audio] master` lifts it.
+5. **The device profile.** 14 (Xperia Play R800) is what the data set was built
+   for; `[game] device_profile` switches it if the engine's quality choices look
+   wrong for another profile.
+
+## Deliberately absent
+
+* Nothing of the game ships here. No APK, no data, no textures, no intro.
+* The market/GLLive/IGP integrations answer as "not available", the way a
+  decommissioned phone would.
+* The DRM path is not implemented because it is dead: `GloftDRM` is never
+  instantiated anywhere in the dex.
