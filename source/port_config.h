@@ -35,7 +35,11 @@
 #define PORT_ABI_DIR "lib/armeabi/"
 
 /* The Java namespace the engine exports its natives under. */
-#define SCHP_PFX "Java_com_gameloft_android_GAND_GloftSCHP_ML_"
+#define SCHP_PFX "Java_com_gameloft_android_GAND_GloftSCHP_"
+/* 3.2.0's Java package has no .ML suffix, and the engine names its
+ * natives after the package: keeping the .ML prefix made every lookup
+ * fail ("libschp.so has no GameRenderer_nativeInit: not a Splinter Cell
+ * Conviction 3.2.0 engine build?"). */
 
 /* <shared storage>/gameloft/... -> <game folder>/gameloft/...  The engine
  * builds its paths from the phone's data folder
