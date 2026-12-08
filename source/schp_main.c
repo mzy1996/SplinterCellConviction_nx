@@ -267,9 +267,9 @@ void port_run(void) {
    * registers them with RegisterNatives from JNI_OnLoad, which ran above. The
    * runtime captured them, so they are looked up by class and name. */
   fn_env_cls_i res_init =
-      (fn_env_cls_i)jni_native("com/gameloft/android/GAND/GloftSCHP/ML/GLResLoader", "nativeInit");
+      (fn_env_cls_i)jni_native("com/gameloft/android/GAND/GloftSCHP/GLResLoader", "nativeInit");
   fn_env_cls device_init = (fn_env_cls)jni_native(
-      "com/gameloft/android/GAND/GloftSCHP/ML/GLUtils/Device", "nativeInit");
+      "com/gameloft/android/GAND/GloftSCHP/GLUtils/Device", "nativeInit");
   f_render = (fn_env_cls)need("GameRenderer_nativeRender");
   f_resize = (fn_env_cls_ii)lookup("GameRenderer_nativeResize");
   f_pause = (fn_env_cls)lookup("GameGLSurfaceView_nativePause");
