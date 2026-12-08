@@ -32,7 +32,9 @@
 #include "rt_boot.h"
 #include "util.h"
 
-#define PKG "com/gameloft/android/GAND/GloftSCHP/ML/"
+/* 3.2.0's package has no .ML suffix (the natives lost it too; see
+ * port_config.h's SCHP_PFX). */
+#define PKG "com/gameloft/android/GAND/GloftSCHP/"
 
 /* ------------------------------------------------------------ argument reads
  * The runtime checks each argument against the method's signature before it
@@ -317,6 +319,7 @@ const JMethodDef jni_method_defs[] = {
     {PKG "SCHP", "launchGetGames", "()V", h_void_logged},
     {PKG "SCHP", "GetCurrentTime", "()J", h_current_time},
     {PKG "SCHP", "Pause", "()V", h_void_logged},
+    {PKG "SCHP", "sendTrackingInfo", "()V", h_void_logged},
     {PKG "SCHP", "isWifiEnabled", "()I", jni_h_zero},
     {PKG "SCHP", "nativeCanInterrupt", "()I", jni_h_zero},
 

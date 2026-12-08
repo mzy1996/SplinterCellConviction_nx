@@ -317,8 +317,14 @@ JObj *jni_str_fmt(const char *fmt, ...) {
 }
 
 const char *jni_utf(const void *s) {
+  if (!s)
+    return "";
   const JObj *o = s;
-  return (is_obj(o) && o->kind == JK_STRING && o->s.utf) ? o->s.utf : "";
+  if (is_obj(o))
+    return (o->kind == JK_STRING && o->s.utf) ? o->s.utf : "";
+  /* Not one of our objects: a Java String argument the engine kept as a C
+   * buffer (3.2.0's nativeGetInfo does this). It is already UTF-8. */
+  return (const char *)s;
 }
 
 /* Decode (modified) UTF-8 -> UTF-16. Handles C0 80 for NUL, CESU-8 surrogate
@@ -1132,8 +1138,15 @@ static jsize j_GetStringUTFLength(void *env, jobj_t s) { return (jsize)strlen(jn
 static const char *j_GetStringUTFChars(void *env, jobj_t s, jboolean *is_copy) {
   if (is_copy)
     *is_copy = 0;
+  if (!s)
+    return NULL;
   JObj *o = s;
-  return (is_obj(o) && o->kind == JK_STRING) ? o->s.utf : NULL;
+  if (is_obj(o))
+    return o->kind == JK_STRING ? o->s.utf : NULL;
+  /* A buffer the caller owns, not a jstring: return it unchanged. Walking it
+   * as a Java object (or answering NULL, which a strdup then dereferences)
+   * is how a plain char* argument turns into a crash. */
+  return (const char *)s;
 }
 static void j_ReleaseStringUTFChars(void *env, jobj_t s, const char *c) {}
 static void j_GetStringRegion(void *env, jobj_t s, jsize start, jsize len, jchar *buf) {
@@ -1328,9 +1341,53 @@ static jint j_GetJavaVM(void *env, void **vm) {
 }
 
 /* ================================ init ==================================== */
-static void unimplemented_slot(void) {
-  debugPrintf("[jni] call through an unimplemented JNIEnv slot from %p\n", __builtin_return_address(0));
+/* A slot nothing implements still has to answer with a value every JNI return
+ * type can take (r0/r1 = 0) and be attributable in the log. One entry point
+ * per index is what makes the index known at the call, so generate them: a
+ * shared stub could log the caller but not which table entry was used. */
+static uint8_t g_unimpl_hit[J_COUNT];
+static const char *g_fn_name[J_COUNT];
+
+static uint64_t unimplemented_call(unsigned i) {
+  if (!__atomic_exchange_n(&g_unimpl_hit[i], 1, __ATOMIC_RELAXED))
+    debugPrintf("[jni] unimplemented env[%u] called (%s)\n", i,
+                g_fn_name[i] ? g_fn_name[i] : "name unknown");
+  return 0;
 }
+
+#define UNIMPL_DEF(n)                                                                          \
+  static uint64_t j_unimpl_##n(void *env, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {    \
+    (void)env, (void)a, (void)b, (void)c, (void)d;                                             \
+    return unimplemented_call(n);                                                              \
+  }
+#define UNIMPL_REF(n) j_unimpl_##n,
+#define JNI_SLOT_INDICES(X)                                                                    \
+  X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11)                               \
+  X(12) X(13) X(14) X(15) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23)                     \
+  X(24) X(25) X(26) X(27) X(28) X(29) X(30) X(31) X(32) X(33) X(34) X(35)                     \
+  X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47)                     \
+  X(48) X(49) X(50) X(51) X(52) X(53) X(54) X(55) X(56) X(57) X(58) X(59)                     \
+  X(60) X(61) X(62) X(63) X(64) X(65) X(66) X(67) X(68) X(69) X(70) X(71)                     \
+  X(72) X(73) X(74) X(75) X(76) X(77) X(78) X(79) X(80) X(81) X(82) X(83)                     \
+  X(84) X(85) X(86) X(87) X(88) X(89) X(90) X(91) X(92) X(93) X(94) X(95)                     \
+  X(96) X(97) X(98) X(99) X(100) X(101) X(102) X(103) X(104) X(105) X(106) X(107)             \
+  X(108) X(109) X(110) X(111) X(112) X(113) X(114) X(115) X(116) X(117) X(118) X(119)         \
+  X(120) X(121) X(122) X(123) X(124) X(125) X(126) X(127) X(128) X(129) X(130) X(131)         \
+  X(132) X(133) X(134) X(135) X(136) X(137) X(138) X(139) X(140) X(141) X(142) X(143)         \
+  X(144) X(145) X(146) X(147) X(148) X(149) X(150) X(151) X(152) X(153) X(154) X(155)         \
+  X(156) X(157) X(158) X(159) X(160) X(161) X(162) X(163) X(164) X(165) X(166) X(167)         \
+  X(168) X(169) X(170) X(171) X(172) X(173) X(174) X(175) X(176) X(177) X(178) X(179)         \
+  X(180) X(181) X(182) X(183) X(184) X(185) X(186) X(187) X(188) X(189) X(190) X(191)         \
+  X(192) X(193) X(194) X(195) X(196) X(197) X(198) X(199) X(200) X(201) X(202) X(203)         \
+  X(204) X(205) X(206) X(207) X(208) X(209) X(210) X(211) X(212) X(213) X(214) X(215)         \
+  X(216) X(217) X(218) X(219) X(220) X(221) X(222) X(223) X(224) X(225) X(226) X(227)         \
+  X(228) X(229) X(230) X(231) X(232)
+JNI_SLOT_INDICES(UNIMPL_DEF)
+static uint64_t (*const g_unimpl[J_COUNT])(void *, uint32_t, uint32_t, uint32_t, uint32_t) = {
+    JNI_SLOT_INDICES(UNIMPL_REF)};
+#undef UNIMPL_DEF
+#undef UNIMPL_REF
+#undef JNI_SLOT_INDICES
 
 void jni_init(void) {
   const RtConfig *cfg = rt_config();
@@ -1343,11 +1400,13 @@ void jni_init(void) {
     g_classes[i]->obj->cls = g_class_class;
   g_string_class = jni_class("java/lang/String");
 
-  for (int i = 0; i < J_COUNT; i++)
-    g_fn[i] = (void *)unimplemented_slot;
+  for (int i = 0; i < J_COUNT; i++) {
+    g_fn[i] = (void *)g_unimpl[i];
+    g_fn_name[i] = NULL;
+  }
   g_fn[J_reserved0] = g_fn[J_reserved1] = g_fn[J_reserved2] = g_fn[J_reserved3] = NULL;
 
-#define S(n) g_fn[J_##n] = (void *)j_##n
+#define S(n) do { g_fn[J_##n] = (void *)j_##n; g_fn_name[J_##n] = #n; } while (0)
   S(GetVersion); S(DefineClass); S(FindClass); S(FromReflectedMethod); S(FromReflectedField);
   S(ToReflectedMethod); S(GetSuperclass); S(IsAssignableFrom); S(ToReflectedField); S(Throw);
   S(ThrowNew); S(ExceptionOccurred); S(ExceptionDescribe); S(ExceptionClear); S(FatalError);
@@ -1377,7 +1436,7 @@ void jni_init(void) {
 
   int missing = 0;
   for (int i = 4; i < J_COUNT; i++)
-    missing += g_fn[i] == (void *)unimplemented_slot;
+    missing += g_fn[i] == (void *)g_unimpl[i];
   debugPrintf("[jni] JNIEnv ready: %d slots, %d unimplemented\n", J_COUNT, missing);
 
   if (g_ncls < 0) {

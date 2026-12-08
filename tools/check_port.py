@@ -16,14 +16,14 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.dirname(HERE)
-SO = os.path.join(PORT, "work", "apk2", "lib", "armeabi", "libschp.so")
-DEX = os.path.join(PORT, "work", "apk2", "classes.dex")
+SO = os.path.join(PORT, "work", "apk320", "lib", "armeabi", "libschp.so")
+DEX = os.path.join(PORT, "work", "apk320", "classes.dex")
 
-PFX = "Java_com_gameloft_android_GAND_GloftSCHP_ML_"
+PFX = "Java_com_gameloft_android_GAND_GloftSCHP_"
 
-# Every native schp_main.c / schp_input.c resolves by name. The universal build
-# dropped nativeOnConfigurationChanged and nativeProcessTouchpadAsPointer --
-# the port never called either.
+# Every native schp_main.c / schp_input.c resolves by name. 3.2.0 exports
+# exactly these (no JNI_OnLoad, no nativeOnConfigurationChanged or
+# nativeProcessTouchpadAsPointer -- the port never called either).
 ENGINE_NATIVES = [
     "SCHP_nativeInit",
     "SCHP_nativeGetInfo",
@@ -46,8 +46,9 @@ ENGINE_NATIVES = [
 ]
 
 # Every method schp_jni.c answers (the engine looks these up on the jclass it
-# was handed). They must all exist in the dex. The universal build renamed
-# LaunchGetGames to launchGetGames()V, which schp_jni.c does not answer, and
+# was handed). They must all exist in the dex. 3.2.0 renamed LaunchGetGames to
+# launchGetGames()V and replaced SetIGPLanguage with sendTrackingInfo()V (both
+# are answered; only the methods the engine looks up are listed here);
 # setProcessPositionEvents is a framework method (android/view/ViewRoot), never
 # in the game's dex.
 JAVA_METHODS = [
@@ -61,7 +62,7 @@ JAVA_METHODS = [
     "loadMovie", "isVideoCompleted", "resetVideo", "detectPhoneLang",
     "detectPhoneManufacturer", "Paused", "OpenGLive", "openBrowser",
     "sendAppToBackground", "Exit", "DebugLog", "GetCurrentTime",
-    "SetIGPLanguage", "Pause", "isWifiEnabled", "isMotoPhone",
+    "sendTrackingInfo", "Pause", "isWifiEnabled", "isMotoPhone",
 ]
 
 

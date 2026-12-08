@@ -286,12 +286,14 @@ void port_run(void) {
     info(g_jni_env, g_schp_cls_schp, country, dev, model, release);
     debugPrintf("[schp] SCHP.nativeGetInfo done\n");
   }
-  if (schp_init) {
-    schp_init(g_jni_env, g_schp_cls_schp, 0);
-    debugPrintf("[schp] SCHP.nativeInit done\n");
-  }
-
-  /* GameRenderer.onSurfaceCreated: profile, width, height, language. */
+  /* GameRenderer.onSurfaceCreated: profile, width, height, language.
+   *
+   * This has to run before SCHP.nativeInit on 3.2.0. Its native stores the
+   * JNIEnv it is handed in the engine's global at 0x2f1060, and 3.2.0's
+   * SCHP.nativeInit reads that global instead of its own env argument (the
+   * Java side changed to nativeInit()V and calls it last). Running
+   * SCHP.nativeInit first dereferenced NULL: crash.log's second report is
+   * nativeInit+0x10, ldr r3,[r0], r0 = [0x2f1060] = 0. */
   debugPrintf("[schp] GameRenderer.nativeInit(%d, %d, %d, %d)\n", g_schp_cfg.device_profile,
               g_schp_screen_w, g_schp_screen_h, g_schp_cfg.language);
   renderer_init(g_jni_env, g_schp_cls_renderer, g_schp_cfg.device_profile, g_schp_screen_w,
@@ -307,6 +309,14 @@ void port_run(void) {
               g_schp_sounds_per_instance);
   if (g_schp_total_sounds > 0)
     schp_audio_set_sound_count(g_schp_total_sounds, g_schp_sounds_per_instance);
+
+  /* SCHP.nativeInit now only caches its class and static method IDs (3.2.0
+   * dropped the navigation-bar int); Java calls it after the two blocks
+   * above, and it needs the env GameRenderer.nativeInit cached. */
+  if (schp_init) {
+    schp_init(g_jni_env, g_schp_cls_schp, 0);
+    debugPrintf("[schp] SCHP.nativeInit done\n");
+  }
 
   if (res_init) {
     res_init(g_jni_env, g_schp_cls_res, 0);
