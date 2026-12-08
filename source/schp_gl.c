@@ -1183,9 +1183,33 @@ static void my_glPopMatrix(void) {
     s_proj_ortho = -1;
 }
 
+static unsigned s_ortho_remaps;
+
 static void my_glOrthox(int l, int r, int b, int t, int n, int f) {
+  /* The engine builds its 2D projection from the render target -- the window --
+   * while the 2D layout itself is its own virtual screen (960x540, the value
+   * the dex carries as IGPActivity.w/v). With the window's projection the
+   * loading screen and every menu item came out as a 960x540 patch in the
+   * frame's top-left corner: nothing was missing, everything was drawn in the
+   * wrong scale. Mapping that one call to the layout space spreads the content
+   * over the frame; the viewport is left alone, so nothing else changes. */
+  int nl = l, nr = r, nb = b, nt = t;
+  if (s_matrix_mode == GL_PROJECTION && r > 0 && b > 0) {
+    const int ow = (int)(r / 65536), oh = (int)(b / 65536);
+    if (ow == s_w && oh == s_h && s_w > 0 && s_h > 0 &&
+        (ow != SCHP_ENGINE_W || oh != SCHP_ENGINE_H)) {
+      nl = 0;
+      nr = SCHP_ENGINE_W * 65536;
+      nb = SCHP_ENGINE_H * 65536;
+      nt = 0;
+      if (s_ortho_remaps++ == 0)
+        debugPrintf("[2d] the 2D projection spans the window (%dx%d) but the layout is %dx%d: "
+                    "remapped to the layout\n",
+                    ow, oh, SCHP_ENGINE_W, SCHP_ENGINE_H);
+    }
+  }
   if (real_orthox)
-    real_orthox(l, r, b, t, n, f);
+    real_orthox(nl, nr, nb, nt, n, f);
   {
     static unsigned logged;
     if (logged++ < 4)
