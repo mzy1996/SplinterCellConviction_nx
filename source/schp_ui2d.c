@@ -62,6 +62,7 @@
 #include <stdio.h>
 
 #include "gl_layer.h"
+#include "port_config.h"
 #include "schp.h"
 #include "so_util.h"
 #include "util.h"
@@ -483,6 +484,17 @@ static void hk_dispatch_frames(void *self, int state, int mode) {
 /* ------------------------------------------------------------------- setup */
 
 void schp_ui2d_hooks(so_module *mod) {
+  /* Every slot below is an address in the 3.0.4 image (7.94 MB), whose vtables
+   * sit around 0x50xxxx-0x52xxxx. The 3.2.0 image is 4.38 MB, so reading one
+   * of them is already outside the mapping -- the player's crash log is a data
+   * abort at far ~= base+0x526d160 right after this log line. The probes are a
+   * measurement for the universal build; on any other image they are skipped
+   * (their addresses would have to be re-derived for it). */
+  if (SCHP_LIB_SIZE < 7000000UL) {
+    debugPrintf("[2d] the 2D probes are addresses in the 3.0.4 image; skipped for this one (%u bytes)\n",
+                (unsigned)SCHP_LIB_SIZE);
+    return;
+  }
   s_mod = mod;
   s_base = (uintptr_t)mod->load_virtbase;
 
