@@ -61,6 +61,8 @@ __attribute__((weak)) const RtApkRole *port_apk_roles(int *count) {
   return k_port_roles;
 }
 
+int rt_is_nro(void) { return !envIsNso(); }
+
 /* ------------------------------------------------------------- the report */
 void dcr_report_boot(void) {
   const u64 MB = 1024 * 1024;
@@ -68,11 +70,15 @@ void dcr_report_boot(void) {
   static const char *const paths[] = {"none needed", "patched through a writable alias (hardware)",
                                       "direct writes (emulator: pseudo-handle refused)"};
   debugPrintf("[boot] text relocations: %s\n", __dcr_reloc_path < 3 ? paths[__dcr_reloc_path] : "?");
+  if (rt_is_nro()) {
+    const char *argv = envHasArgv() ? (const char *)envGetArgv() : NULL;
+    debugPrintf("[boot] started as an NRO by a homebrew loader: %.200s\n", argv && argv[0] ? argv : "(no argv)");
+  }
   port_report_boot();
-  debugPrintf("[heap] total %u MB, used %u MB at start, heap region %u MB, heap %u MB @ %p\n",
+  debugPrintf("[heap] total %u MB, used %u MB at start, heap region %u MB, heap %u MB @ %p%s\n",
               (unsigned)(g_nxinit.total / MB), (unsigned)(g_nxinit.used / MB),
               (unsigned)(g_nxinit.heap_region / MB), (unsigned)(g_nxinit.heap / MB),
-              (void *)g_nxinit.heap_base);
+              (void *)g_nxinit.heap_base, g_nxinit.heap_from_loader ? " (the loader's)" : "");
   debugPrintf("[svc] sm=%x applet=%x hid=%x time=%x fs=%x sdmc=%x\n", g_nxinit.rc_sm, g_nxinit.rc_applet,
               g_nxinit.rc_hid, g_nxinit.rc_time, g_nxinit.rc_fs, g_nxinit.rc_sdmc);
   if (R_FAILED(g_nxinit.rc_time))
@@ -242,7 +248,41 @@ static void write_title_file(u64 tid) {
   debugPrintf("[boot] %s %s (%d icon%s)\n", ok ? "wrote" : "could not write", path, count, count > 1 ? "s" : "");
 }
 
+/* --------------------------------------------------------- a collection
+ * A launcher may carry several games' programs behind one icon, with a menu
+ * that chooses the game (abcollection.nro), and mark itself with a romfs file
+ * named RT_COLLECTION_MARK. Its menu installs the chosen game's program on
+ * its icon and restarts into it. The game then takes itself off the icon once
+ * it has started (after its self-update, which may install it again), so
+ * that the icon's next start is the menu -- after a quit, a crash or a close
+ * from HOME alike -- and when it ends by itself, it restarts the icon into
+ * the menu. Any other launcher: nothing changes. */
+static u64 g_collection_tid;
+
+int rt_boot_in_collection(void) { return g_collection_tid != 0; }
+
+void rt_boot_collection_release(void) {
+  if (!g_collection_tid)
+    return;
+  char ovr[96];
+  snprintf(ovr, sizeof ovr, "sdmc:/atmosphere/contents/%016llX/exefs.nsp", (unsigned long long)g_collection_tid);
+  int ok = unlink(ovr) == 0;
+  debugPrintf("[boot] collection: %s %s: the icon starts the collection's menu next time\n",
+              ok ? "removed" : "could not remove", ovr);
+}
+
+void rt_boot_collection_return(void) {
+  if (!g_collection_tid)
+    return;
+  debugPrintf("[boot] collection: back to the menu\n");
+  log_flush_ring();
+  Result rc = appletRestartProgram(NULL, 0);
+  debugPrintf("[boot] collection: restarting the icon did not work (0x%x)\n", (unsigned)rc);
+}
+
 void rt_boot_check_title(void) {
+  if (rt_is_nro())
+    return; /* the loader's title: nothing of ours is installed on it */
   u64 tid = 0;
   if (R_FAILED(svcGetInfo(&tid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) || !exefs_is_forwarder_tid(tid))
     return;
@@ -260,10 +300,14 @@ void rt_boot_check_title(void) {
   long off;
   size_t size;
   int ours = nro_romfs_file(f, PORT_NSP_NAME, &off, &size) == 0;
+  int collection = ours && nro_romfs_file(f, RT_COLLECTION_MARK, &off, &size) == 0;
   fclose(f);
   if (ours) {
-    debugPrintf("[boot] this icon (%016llX) starts %s: this game's\n", (unsigned long long)tid, nro);
+    debugPrintf("[boot] this icon (%016llX) starts %s: this game's%s\n", (unsigned long long)tid, nro,
+                collection ? " (a collection: its menu chose this game)" : "");
     write_title_file(tid);
+    if (collection)
+      g_collection_tid = tid;
     return;
   }
 

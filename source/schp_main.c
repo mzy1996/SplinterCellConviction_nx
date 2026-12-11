@@ -332,6 +332,11 @@ void port_run(void) {
 
   g_schp_engine_ready = 1;
   uint64_t frame = 0;
+  /* android32 v2: rt_applet_poll() sets rt_exit_requested() when + and - are
+   * held for a second in an NRO (RT_HOLD_TO_CLOSE defaults on), and the
+   * applet hook sets it for HOME > Close. Either way the loop leaves here for
+   * the shutdown below. The check was already in the loop for the ExeFS
+   * build; it is what lets hbl32's hold-to-close end the game. */
   while (!rt_exit_requested() && appletMainLoop()) {
     rt_applet_poll();
     if (!rt_focused()) {

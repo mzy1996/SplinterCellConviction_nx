@@ -24,6 +24,7 @@
 #include "rt_applet.h"
 #include "rt_audout.h"
 #include "rt_boot.h"
+#include "rt_saltynx.h"
 #include "rt_cfg.h"
 #include "rt_settings.h"
 #include "selfproc.h"
@@ -98,12 +99,18 @@ int main(int argc, char *argv[]) {
   /* HOME / sleep: suspended with notification from here on, before anything
    * that can take long (rt_applet.c). */
   rt_applet_start();
+  /* Status Monitor's FPS / RES: SaltyNX's shared page, found or made
+   * (rt_saltynx.c; nothing without SaltyNX). */
+  rt_saltynx_init();
 
   /* A newer build of this program in the launcher NRO: install it and
    * restart into it before anything else happens (dcr_setup.c) -- and so
    * before any APK is renamed. */
   port_before_update();
   dcr_setup_update_from_nro();
+  /* In a collection's icon: off the icon again, so the next start is the
+   * collection's menu (rt_boot.c). */
+  rt_boot_collection_release();
 
   /* The player's APKs, whatever they are called: by what is in them. */
   find_apks(root);
@@ -134,6 +141,7 @@ int main(int argc, char *argv[]) {
   if (port_load(apk) != 0) {
     debugPrintf("[boot] exit before the game started\n");
     log_flush_ring();
+    rt_boot_collection_return();
     return 0;
   }
 
@@ -143,7 +151,7 @@ int main(int argc, char *argv[]) {
   port_audio_selftest();
   dcr_pthread_selftest();
   dcr_io_selftest();
-#if DCR_GL_MESA
+#if DCR_GL_MESA || DCR_GL_DKGL
   if (dcr_is_emulator() || rt_config()->gl_selftest)
     dcr_gl_selftest(); /* always under an emulator; on hardware when asked */
 #endif
@@ -152,5 +160,6 @@ int main(int argc, char *argv[]) {
   port_run();
   debugPrintf("[boot] exiting\n");
   log_flush_ring();
+  rt_boot_collection_return(); /* a collection's game: back to its menu */
   return 0;
 }

@@ -46,3 +46,24 @@ First version. The port is written; it has not been through a hardware run yet
 * Checks that run as part of the build: the NSO's segments and hashes, the
   NPDM's program id and bitness, and that every engine symbol and Java method
   the port reaches for exists in the player's own APK.
+
+## Unreleased -- android32 runtime v2.0.0
+
+The shared runtime under 
+untime/ is updated from v1 to v2.0.0 (upstream tag
+2.0.0, commit 77d96dc5518c62f7e0de3f5a7c4f2c193799d6e2). The way the port is
+built and installed does not change: the 64-bit launcher NRO installs the
+32-bit ExeFS, the game folder and config.ini stay where they are.
+
+* dcr32.ld: the unwind table's bounds are inside .ARM.exidx again, so C++
+  exceptions thrown by the engine are caught instead of aborting.
+* SaltyNX status reporting (
+t_saltynx.c): with SaltyNX running, Status
+  Monitor shows the port's FPS and resolution. Without it, nothing happens.
+* The log reaches the SD card while playing (RT_LOG_FLUSH_SECONDS), not only
+  at exit, so a crash still leaves the lines that led to it.
+* 
+t_exit_requested() is what ends the frame loop; the check was already in
+  it and now carries a comment saying so.
+* PORT_GL stays Mesa, and the runtime's new deko3d renderer (gl_dkgl.c) is
+  not used: it needs a library that is not public yet.

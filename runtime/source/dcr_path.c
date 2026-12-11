@@ -241,26 +241,6 @@ static const char *translate_abs(const char *path, char *out, size_t cap) {
       (t = after_prefix(p, "./assets")))
     return join(out, cap, "assets", t);
 
-  /* Any package, not only this port's: a repack can carry its own package name
-   * (the SD build's is com.mc2), and its data still sits under that folder. The
-   * remainder starts with the game's own data folder, so it is mapped straight
-   * into the shared data tree. */
-  {
-    const char *rest = NULL;
-    if (!strncmp(p, "/data/data/", 11))
-      rest = strchr(p + 11, '/');
-    else if (!strncmp(p, "/data/user/0/", 13))
-      rest = strchr(p + 13, '/');
-    if (rest && rest[1]) {
-      const char *r2 = rest + 1;
-      if (!strncmp(r2, "GloftH085/", 10) || !strncmp(r2, "GloftBPHP/", 10) ||
-          !strncmp(r2, "GloftBPHM/", 10)) {
-        snprintf(out, cap, "%s/gameloft/games/%s", dcr_game_root(), r2);
-        return out;
-      }
-    }
-  }
-
   if ((t = after_prefix(p, "/data/data/" PKG)) || (t = after_prefix(p, "/data/user/0/" PKG)))
     return join(out, cap, "data", t);
 
