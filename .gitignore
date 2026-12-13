@@ -46,3 +46,8 @@ capture-*.bmp
 # The player's own settings file (the game writes it on first start)
 config.ini
 
+
+# dkgl32 (deko3d renderer) downloads: only useful to an ES 2/3 game
+dkgl32/
+work/dkgl32*/
+
